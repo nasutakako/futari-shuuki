@@ -66,29 +66,55 @@ export async function initJra() {
   emit();
 }
 
+const raceReady = new Map();
+/** レースのデータを購読する。保存済みデータの最初の読み込みが終わると解決する（最大4秒） */
 export function watchRace(key) {
-  if (!jra.db || !key || raceSubs.has(key)) return;
+  if (!jra.db || !key) return Promise.resolve();
+  if (raceSubs.has(key)) return raceReady.get(key) || Promise.resolve();
   if (raceSubs.size >= 8) {
     // 古い購読から解除（購読上限対策）
     const [k, unsubs] = raceSubs.entries().next().value;
     unsubs.forEach((u) => u());
     raceSubs.delete(k);
+    raceReady.delete(k);
   }
+  let left = 2;
+  let done;
+  const ready = new Promise((res) => {
+    done = res;
+    setTimeout(res, 4000);
+  });
+  const first = () => {
+    left -= 1;
+    if (left === 0) done();
+  };
+  let f1 = true;
+  let f2 = true;
   const u1 = jra.db.doc(`jra_races/${key}`).onSnapshot(
     (s) => {
       if (s.exists) jra.races[key] = s.data();
+      if (f1) {
+        f1 = false;
+        first();
+      }
       emit();
     },
-    () => emit()
+    () => (f1 ? ((f1 = false), first()) : emit())
   );
   const u2 = jra.db.doc(`jra_entries/${key}`).onSnapshot(
     (s) => {
       if (s.exists) jra.entries[key] = s.data();
+      if (f2) {
+        f2 = false;
+        first();
+      }
       emit();
     },
-    () => emit()
+    () => (f2 ? ((f2 = false), first()) : emit())
   );
   raceSubs.set(key, [u1, u2]);
+  raceReady.set(key, ready);
+  return ready;
 }
 
 /** そのレースで使える最新のデータ（オッズ取得分と定期取得分の新しい方） */

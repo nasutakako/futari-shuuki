@@ -287,3 +287,37 @@ textarea { resize: vertical; }
 .local textarea { margin: 10px 0 8px; }
 .local .btn.big { margin-bottom: 6px; }
 .howto li > span:last-child { flex: 1; }
+
+/* かんたん予想 */
+.center { text-align: center; }
+.q-head { margin-bottom: 8px; }
+.loading { display: flex; gap: 12px; align-items: center; background: var(--accent-soft); border-radius: 10px; padding: 12px; margin: 8px 0; }
+.spinner { flex: 0 0 22px; width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+.verdict { border-radius: 12px; padding: 12px 14px; margin: 10px 0; }
+.verdict p { margin: 4px 0; }
+.v-title { font-size: 13px; font-weight: 700; color: var(--muted); letter-spacing: 0.04em; }
+.verdict.buy { background: var(--accent-soft); border: 2px solid var(--accent); }
+.verdict.skip { background: var(--bg); border: 2px solid var(--line); }
+.verdict.skip .v-title, .verdict.wait .v-title { font-size: 20px; color: var(--ink); letter-spacing: 0; }
+.verdict.wait { background: var(--warn-bg); border: 1px solid var(--warn-line); }
+.buy-list { list-style: none; padding: 0; margin: 6px 0; }
+.buy-list li { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px dashed var(--line); }
+.buy-list .bt { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 6px; color: #fff; background: #2563eb; white-space: nowrap; }
+.buy-list .bt.trio { background: #7c3aed; }
+.buy-list .bn { font-size: 15px; min-width: 0; }
+.buy-list .bn b { font-size: 18px; }
+.buy-list .bn i { font-style: normal; color: var(--muted); margin: 0 4px; }
+.buy-list .ba { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.buy-total { text-align: right; font-size: 15px; margin: 6px 0 0; }
+.buy-total b { font-size: 22px; }
+.outcomes { list-style: none; padding: 0; margin: 8px 0; }
+.outcomes li { display: flex; justify-content: space-between; gap: 8px; padding: 7px 2px; border-bottom: 1px solid var(--line); font-size: 15px; }
+.outcomes b { font-variant-numeric: tabular-nums; }
+.q-picks { margin: 10px 0; }
+.q-sub { font-size: 13px; font-weight: 700; color: var(--muted); margin: 0 0 4px; }
+.q-picks p { margin: 6px 0; }
+.q-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.q-actions .btn { padding: 12px 8px; }
+.q-actions .btn.primary { grid-column: 1 / -1; font-size: 16px; }
