@@ -4,6 +4,8 @@ import { buildPlan, requiredCombos, selectCandidates } from './strategy.js';
 import { effectiveBudget, mergeSettings, RULE_MAX_BUDGET, VENUE_TYPE_LABEL, structuredCloneSafe } from './settings.js';
 import { loadDB, saveDB, commitNew, commitRevision, exportJSON, importJSON } from './storage.js';
 import { settle, aggregate, latestRevision } from './stats.js';
+import { jra, initJra, onJraChange, watchRace, requestJra } from './jra-bridge.js';
+import { publicationSchedule, scheduleStatus, formatJst } from './jra-schedule.js';
 
 const root = document.getElementById('app');
 const state = {
@@ -14,6 +16,7 @@ const state = {
   viewRev: null,
   resultForm: null,
   settingsForm: null,
+  jraSel: { day: null, key: null },
 };
 
 // ---------- ユーティリティ ----------
@@ -183,11 +186,148 @@ function sampleDraft() {
   return d;
 }
 
+// ===== JRAからの取り込み =====
+function fmtTime(iso) {
+  if (!iso) return '';
+  return formatJst(new Date(iso));
+}
+
+/** 次の土日（今日が土日ならその日から）の公開予定 */
+function upcomingSchedule() {
+  const now = new Date();
+  const jstNow = new Date(now.getTime() + 9 * 3600 * 1000);
+  const w = jstNow.getUTCDay();
+  const toSat = (6 - w + 7) % 7;
+  const mk = (off) => {
+    const d = new Date(Date.UTC(jstNow.getUTCFullYear(), jstNow.getUTCMonth(), jstNow.getUTCDate() + off));
+    return d.toISOString().slice(0, 10);
+  };
+  const days = w === 0 ? [mk(0)] : [mk(toSat), mk(toSat + 1)];
+  return days.map((date) => ({ date, items: scheduleStatus(publicationSchedule(date), now) }));
+}
+
+function scheduleList(items) {
+  return `<ul class="sched">${items
+    .map((i) => `<li class="${i.open ? 'open' : ''}"><span>${esc(i.label)}</span><b>${esc(i.label2)}頃〜</b><em>${i.open ? '公開済み' : 'まだ'}</em></li>`)
+    .join('')}</ul>`;
+}
+
+function requestLine() {
+  const r = jra.request;
+  let html = '';
+  if (r) {
+    const what = r.action === 'week' ? '開催一覧' : `レース（${esc(r.label || '')}）`;
+    if (r.status === 'pending' || r.status === 'running')
+      html = `<div class="notice">⏳ ${what}を取得中です（${r.status === 'pending' ? '起動待ち' : '取得中'}・1〜2分ほどかかります）。この画面のままお待ちください。</div>`;
+    else if (r.status === 'error') html = `<div class="notice warn">取得に失敗しました: ${esc(r.message || '理由不明')}（${fmtTime(r.finishedAt)}）</div>`;
+  }
+  if (jra.lastFireError) html += `<div class="notice warn">${esc(jra.lastFireError)}</div>`;
+  return html;
+}
+
+function renderJraPanel() {
+  const up = upcomingSchedule();
+  const upHtml = `<details ${jra.week ? '' : 'open'}><summary>次の開催の公開予定（JRA公式発表に基づく目安）</summary>
+    ${up.map((d) => `<p class="small"><b>${esc(d.date)}（${'日月火水木金土'[new Date(d.date + 'T00:00:00Z').getUTCDay()]}）のレース</b></p>${scheduleList(d.items)}`).join('')}
+    <p class="hint">GIなど一部の重賞は時刻が異なります。オッズは発売開始とともに表示され、JRAサイトへの反映に15分ほどかかることがあります。</p></details>`;
+  if (!jra.ready) return `<h2>JRAから取り込む</h2><p class="hint">読み込み中…</p>`;
+  if (!jra.db)
+    return `<h2>JRAから取り込む</h2><div class="notice">JRAからの取得は、このアプリを claude.ai 上で開いたときに使えます。下の公開予定を参考に、出馬表とオッズは手入力してください。</div>${upHtml}`;
+  const w = jra.week;
+  let body = '';
+  if (!w) {
+    body = `<p class="small">開催一覧はまだ取得していません。</p>`;
+  } else {
+    const days = w.days || [];
+    const dayIdx = state.jraSel.day ?? 0;
+    const day = days[dayIdx];
+    body = `<p class="hint">開催一覧: ${fmtTime(w.fetchedAt)} 取得</p>
+      ${days.length ? `<label class="field"><span>開催</span><select data-jra="day">${days.map((d, i) => `<option value="${i}" ${i === dayIdx ? 'selected' : ''}>${esc(d.date)} ${esc(d.meeting)}</option>`).join('')}</select></label>` : '<p class="empty">開催情報がありません。</p>'}
+      ${day ? `<div class="race-grid">${day.races.map((r) => `<button class="race-btn ${state.jraSel.key === r.key ? 'on' : ''}" data-action="jra-pick" data-day="${dayIdx}" data-key="${esc(r.key)}"><b>${r.raceNo}R</b><span>${esc(r.postTime)}</span><small>${esc(r.name.split(' ')[0])}</small></button>`).join('')}</div>` : ''}
+      ${renderJraRace(day)}`;
+  }
+  return `<h2>JRAから取り込む <small class="muted">中央競馬</small></h2>
+    ${requestLine()}
+    ${body}
+    <div class="row gap"><button class="btn sm" data-action="jra-week">${w ? '開催一覧を更新' : '今週の開催一覧を取得'}</button></div>
+    ${upHtml}`;
+}
+
+function renderJraRace(day) {
+  const key = state.jraSel.key;
+  if (!day || !key) return '<p class="hint">レースを選ぶと、出馬表とオッズを取得できます。</p>';
+  const r = day.races.find((x) => x.key === key);
+  if (!r) return '';
+  const data = jra.races[key];
+  const sched = scheduleStatus(publicationSchedule(day.date, { name: r.name, grade: data?.race?.grade }));
+  const odds = data?.odds;
+  let st = '<p class="small">このレースはまだ取得していません。</p>';
+  if (data) {
+    const nW = Object.keys(odds?.wide || {}).length;
+    const nT = Object.keys(odds?.trio || {}).length;
+    st = `<p class="small">取得: <b>${fmtTime(data.fetchedAt)}</b>（${data.horses.length}頭${data.horses.some((h) => h.scratched) ? `・取消 ${data.horses.filter((h) => h.scratched).map((h) => h.num).join(',')}番` : ''}）</p>
+      <p class="small">オッズ: ${odds?.available ? `${esc(odds.status || '')}・ワイド${nW}通り・3連複${nT}通り` : '<b>まだ発表されていません</b>'}</p>
+      ${(data.notes || []).map((n) => `<p class="hint">${esc(n)}</p>`).join('')}`;
+  }
+  return `<div class="jra-race">
+    <p><b>${esc(day.venue)}${r.raceNo}R ${esc(r.name)}</b><br><span class="muted small">${esc(r.postTime)}発走・${esc(r.surface)}${r.distance || ''}m・${r.headcount || '—'}頭</span></p>
+    ${scheduleList(sched)}
+    ${st}
+    <div class="row gap">
+      <button class="btn sm" data-action="jra-fetch-race">${data ? '最新の出馬表・オッズを取得' : '出馬表・オッズを取得'}</button>
+      ${data ? '<button class="btn sm primary" data-action="jra-apply">このデータを入力に反映</button>' : ''}
+    </div>
+  </div>`;
+}
+
+function updateJraPanel() {
+  const el = document.getElementById('jra-panel');
+  if (el) el.innerHTML = renderJraPanel();
+}
+
+/** 取得データを下書きに反映（同じ馬番・馬名の評価・脚質・メモは残す） */
+function applyJraRace(data) {
+  const d = draft();
+  const old = new Map(d.horses.map((h) => [`${h.num}:${h.name}`, h]));
+  d.race = {
+    ...d.race,
+    date: data.race.date || d.race.date,
+    venueType: 'central',
+    venue: data.race.venue || d.race.venue,
+    raceNo: String(data.race.raceNo ?? d.race.raceNo),
+    name: data.race.name || d.race.name,
+    surface: data.race.surface || d.race.surface,
+    distance: data.race.distance ? String(data.race.distance) : d.race.distance,
+  };
+  d.horses = data.horses.map((h) => {
+    const prev = old.get(`${h.num}:${h.name}`);
+    return {
+      num: String(h.num),
+      frame: h.frame ? String(h.frame) : '',
+      name: h.name,
+      jockey: h.jockey || '',
+      winOdds: h.winOdds != null ? String(h.winOdds) : '',
+      style: prev?.style || '',
+      scratched: !!h.scratched,
+      ratings: prev?.ratings || {},
+      memo: prev?.memo || '',
+    };
+  });
+  const wide = {};
+  for (const [k, v] of Object.entries(data.odds?.wide || {})) wide[k] = { min: String(v.min), max: String(v.max ?? v.min) };
+  const trio = {};
+  for (const [k, v] of Object.entries(data.odds?.trio || {})) trio[k] = String(v);
+  d.odds = { wide, trio };
+  d.jra = { key: data.key, fetchedAt: data.fetchedAt, oddsStatus: data.odds?.status || '', oddsAvailable: !!data.odds?.available };
+  persist(true);
+}
+
 function renderStep1() {
   const r = draft().race;
   const s = settings();
   const isEmpty = !draft().horses.length && !r.venue && !r.name;
-  return `${isEmpty ? `<section class="card"><p class="small">初めての方は、架空のサンプルで操作の流れを確認できます。</p><button class="btn" data-action="load-sample">サンプルを読み込む</button></section>` : ''}<section class="card">
+  return `<section class="card" id="jra-panel">${renderJraPanel()}</section>
+  ${isEmpty ? `<section class="card"><p class="small">初めての方は、架空のサンプルで操作の流れを確認できます。</p><button class="btn" data-action="load-sample">サンプルを読み込む</button></section>` : ''}<section class="card">
     <h2>① レース情報</h2>
     <div class="grid2">
       ${field('開催日', input('race.date', r.date, 'type="date"'))}
@@ -364,6 +504,7 @@ function computeDraftPlan() {
     settings: s,
     analysis: a.ok ? { pace: a.pace, horses: a.horses, headcount: a.headcount } : { pace: a.pace, horses: [], errors: a.errors },
     plan,
+    source: d.jra ? structuredCloneSafe(d.jra) : null,
     appVersion: 1,
   };
   return snapshot;
@@ -410,6 +551,7 @@ function renderPrediction(snap, opts = {}) {
     <p class="race-title">${esc(race.date)} ${VENUE_TYPE_LABEL[race.venueType]}・${esc(race.venue || '競馬場未入力')} ${esc(race.raceNo ? race.raceNo + 'R' : '')}</p>
     <p><b>${esc(race.name || '(レース名未入力)')}</b></p>
     <p class="muted">${esc(race.surface)}${esc(race.distance ? race.distance + 'm' : '（距離未入力）')}・馬場 ${esc(race.going)}・${analysis.headcount ?? '—'}頭立て・予算上限 ${yen(plan.budget)}</p>
+    <p class="small muted">データ: ${snap.source ? `JRA公式サイトから取得（${esc(formatJst(new Date(snap.source.fetchedAt)))}・オッズ ${esc(snap.source.oddsAvailable ? snap.source.oddsStatus || '取得時点' : '未発表')}）` : '手入力'}</p>
     ${opts.meta || ''}</section>`;
 
   // 2. 展開予想
@@ -700,6 +842,41 @@ const actions = {
     render();
     window.scrollTo(0, 0);
   },
+  async 'jra-week'() {
+    try {
+      await requestJra('week', { label: '開催一覧' });
+      toast('取得を依頼しました（1〜2分）');
+    } catch (e) {
+      toast(e.message);
+    }
+    updateJraPanel();
+  },
+  async 'jra-pick'(el) {
+    state.jraSel = { day: Number(el.dataset.day), key: el.dataset.key };
+    watchRace(el.dataset.key);
+    updateJraPanel();
+  },
+  async 'jra-fetch-race'() {
+    const day = jra.week?.days?.[state.jraSel.day ?? 0];
+    const r = day?.races.find((x) => x.key === state.jraSel.key);
+    if (!r) return;
+    try {
+      await requestJra('race', { entryCname: r.entryCname, key: r.key, label: `${day.venue}${r.raceNo}R` });
+      toast('取得を依頼しました（1〜2分）');
+    } catch (e) {
+      toast(e.message);
+    }
+    updateJraPanel();
+  },
+  async 'jra-apply'() {
+    const data = jra.races[state.jraSel.key];
+    if (!data) return;
+    const d = draft();
+    if (d.horses.length && d.race.name && d.race.name !== data.race.name && !(await ask('入力中のレースをJRAのデータで置き換えます。よろしいですか？'))) return;
+    applyJraRace(data);
+    toast(data.odds?.available ? '出馬表とオッズを反映しました' : '出馬表を反映しました（オッズは未発表）');
+    render();
+  },
   async 'load-sample'() {
     state.db.draft = sampleDraft();
     persist(true);
@@ -834,6 +1011,7 @@ const actions = {
       odds: structuredCloneSafe(snap.odds),
       reviseOf: rec.id,
       revise: { reason: '', newInfo: '' },
+      jra: snap.source ? structuredCloneSafe(snap.source) : undefined,
     };
     persist(true);
     state.tab = 'new';
@@ -963,6 +1141,13 @@ root.addEventListener('click', (e) => {
 function onInput(e) {
   const el = e.target;
   if (el.id === 'import-file') return;
+  if (el.dataset.jra === 'day') {
+    if (e.type === 'change') {
+      state.jraSel = { day: Number(el.value), key: null };
+      updateJraPanel();
+    }
+    return;
+  }
   const val = el.type === 'checkbox' ? el.checked : el.value;
   if (el.dataset.sbind) {
     setPath(state.settingsForm, el.dataset.sbind, val);
@@ -1004,5 +1189,10 @@ function updateScore(idx) {
   const el = document.getElementById(`score-${idx}`);
   if (el && row) el.innerHTML = scoreBadge(row);
 }
+
+onJraChange(() => {
+  if (state.tab === 'new' && state.step === 1) updateJraPanel();
+});
+initJra();
 
 render();
