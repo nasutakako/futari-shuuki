@@ -10,7 +10,18 @@ import { autoEvaluateRace } from '../../js/auto-eval.js';
 import { mergeSettings } from '../../js/settings.js';
 
 const [dir, outFile] = process.argv.slice(2);
-const idx = JSON.parse(readFileSync(`${dir}/index.json`, 'utf8'));
+import { readdirSync } from 'node:fs';
+// 収集が途中でも検証できるように、index.json がなければ保存済みの結果ページから一覧を作る
+const idx = existsSync(`${dir}/index.json`)
+  ? JSON.parse(readFileSync(`${dir}/index.json`, 'utf8'))
+  : {
+      histFrom: process.env.HIST_FROM || '2026-07-01',
+      testFrom: process.env.TEST_FROM || '2026-09-01',
+      until: process.env.UNTIL || '2026-11-23',
+      races: readdirSync(`${dir}/pages`)
+        .filter((f) => /^pw01sde/.test(f))
+        .map((f) => f.replace(/\.html$/, '').replace(/_([0-9A-F]{2})$/, '/$1')),
+    };
 const pageFile = (cname) => `${dir}/pages/${cname.replace(/[^\w]/g, '_')}.html`;
 const read = (cname) => (existsSync(pageFile(cname)) ? readFileSync(pageFile(cname), 'utf8') : null);
 
