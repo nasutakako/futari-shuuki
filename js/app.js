@@ -451,7 +451,7 @@ function quickRaceInfo() {
     if (r) return { day, r, title: `${day.venue}${r.raceNo}R ${String(r.name).split(' ')[0]}`, meta: `${mdw(day.date)} ${r.postTime}発走・${r.surface}${r.distance || ''}m・${r.headcount || '—'}頭` };
   }
   const rc = draft().race;
-  return { title: `${rc.venue || ''}${rc.raceNo ? rc.raceNo + 'R' : ''} ${rc.name || ''}`.trim() || 'レース', meta: `${rc.date || ''} ${rc.surface || ''}${rc.distance ? rc.distance + 'm' : ''}` };
+  return { title: `${rc.venue || '競馬場不明'}${rc.raceNo ? rc.raceNo + 'R' : ''} ${rc.name || ''}`.trim(), meta: `${rc.date || ''} ${rc.surface || ''}${rc.distance ? rc.distance + 'm' : ''}` };
 }
 
 function renderQuickResult() {
@@ -478,6 +478,45 @@ function renderQuickResult() {
       <p class="rc-meta">${esc(info.meta)}</p>
       ${body}
     </section>`;
+}
+
+/** 買い目に入らなかった理由のまとめ（何が足りないか分かるように） */
+function whyHtml(snap) {
+  const { plan } = snap;
+  const odds = snap.odds || { wide: {}, trio: {} };
+  const nW = Object.keys(odds.wide || {}).length;
+  const nT = Object.keys(odds.trio || {}).length;
+  const short = (r) => {
+    const t = String(r || '');
+    if (t.startsWith('期待値不足')) return '期待値が足りない';
+    if (t.startsWith('低配当')) return '配当が低すぎる';
+    if (t.startsWith('選定したワイド')) return 'ワイドの組み合わせから外れる';
+    if (t.startsWith('点数上限')) return '点数の上限';
+    if (t.startsWith('回収目標')) return '予算内で回収目標を満たせない';
+    return t.split('（')[0];
+  };
+  const group = (arr) => {
+    const m = new Map();
+    for (const e of arr) {
+      if (e.status === 'ok') continue;
+      const k = e.status === 'missing' ? 'オッズなし' : short(e.reason);
+      m.set(k, (m.get(k) || 0) + 1);
+    }
+    return [...m].map(([k, v]) => `${k} ${v}点`).join('・');
+  };
+  const lines = [];
+  lines.push(`読み取れたオッズ: ワイド${nW}通り・三連複${nT}通り`);
+  const nc = (plan.candidates || []).length;
+  if (nc) lines.push(`候補にした馬: ${nc}頭（3着以内の見込みが低い馬・データ不足の馬は外しています）`);
+  const gw = group(plan.wideEval || []);
+  if (gw) lines.push(`入れなかったワイド: ${gw}`);
+  if (!nT) lines.push('三連複: オッズがないため検討できていません。3連複のオッズ画面も入れると検討します。');
+  else {
+    const gt = group(plan.trioEval || []);
+    if (gt) lines.push(`入れなかった三連複: ${gt}`);
+  }
+  lines.push(`予算の上限は${yen(plan.budget)}。期待値が足りない買い目は、予算が余っても買いません。`);
+  return `<div class="why"><p class="q-sub">なぜこの買い目？</p><ul>${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul></div>`;
 }
 
 /** 買い目と収支だけを大きく見せる */
@@ -510,6 +549,7 @@ function renderCompact(snap) {
         <li><span>何か当たる確率（推定）</span><b>${pct(sim.hitProb, 0)}</b></li>
       </ul>`;
   }
+  if (plan.status !== 'incomplete') html += whyHtml(snap);
   const picks = (plan.candidates || []).slice(0, 4);
   if (picks.length)
     html += `<div class="q-picks"><p class="q-sub">注目馬</p>${picks

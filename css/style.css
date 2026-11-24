@@ -328,3 +328,6 @@ textarea { resize: vertical; }
 .paste-alt { margin: 8px 0; }
 .site-link { display: inline-block; margin-top: 6px; text-decoration: none; }
 .site-url { user-select: all; margin: 4px 0 0; }
+.why { background: var(--bg); border-radius: 10px; padding: 10px 12px; margin: 10px 0; }
+.why ul { margin: 0; padding-left: 18px; font-size: 13px; }
+.why li { margin: 3px 0; }
