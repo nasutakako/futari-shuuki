@@ -326,3 +326,5 @@ textarea { resize: vertical; }
 .local .btn.big { display: block; text-align: center; margin: 8px 0; }
 .pick { border-style: dashed; border-width: 2px; }
 .paste-alt { margin: 8px 0; }
+.site-link { display: inline-block; margin-top: 6px; text-decoration: none; }
+.site-url { user-select: all; margin: 4px 0 0; }

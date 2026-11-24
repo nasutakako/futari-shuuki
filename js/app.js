@@ -352,6 +352,8 @@ function renderLocalPanel() {
         <li><span>3</span><span><b>3連複のオッズ</b>（あれば。人気順の上の方だけでOK）</span></li>
       </ol>
       <p class="hint">地方競馬公式・netkeiba・SPAT4・楽天競馬など、普段見ている画面で構いません。</p>
+      <a class="btn sm site-link" href="https://www.keiba.go.jp/" target="_blank" rel="noopener">地方競馬公式サイトを開く ↗</a>
+      <p class="hint site-url">https://www.keiba.go.jp/</p>
     </div>
     ${
       imgOk === false
