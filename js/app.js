@@ -39,11 +39,35 @@ function persist(immediate = false) {
 }
 
 function toast(msg) {
+  document.querySelectorAll('.toast').forEach((t) => t.remove());
   const el = document.createElement('div');
   el.className = 'toast';
   el.textContent = msg;
   document.body.appendChild(el);
   setTimeout(() => el.remove(), 2600);
+}
+
+function modal(inner) {
+  const ov = document.createElement('div');
+  ov.className = 'overlay';
+  ov.innerHTML = `<div class="dialog" role="dialog" aria-modal="true">${inner}</div>`;
+  document.body.appendChild(ov);
+  return ov;
+}
+
+/** 画面内の確認ダイアログ（confirm()の代わり） */
+function ask(message) {
+  return new Promise((resolve) => {
+    const ov = modal(`<p>${esc(message)}</p>
+      <div class="row gap end"><button class="btn" data-m="no">キャンセル</button><button class="btn primary" data-m="yes">OK</button></div>`);
+    const done = (v) => {
+      ov.remove();
+      resolve(v);
+    };
+    ov.querySelector('[data-m="yes"]').onclick = () => done(true);
+    ov.querySelector('[data-m="no"]').onclick = () => done(false);
+    ov.querySelector('[data-m="yes"]').focus();
+  });
 }
 
 function getPath(obj, path) {
@@ -134,10 +158,36 @@ function select(bind, value, options, attrs = '') {
     .join('')}</select>`;
 }
 
+function sampleDraft() {
+  const d = newDraft();
+  d.race = { ...d.race, venue: 'サンプル', raceNo: '11', name: '【サンプル】操作確認用レース', distance: '1600', memo: 'これは操作確認用の架空データです。実際のレースではありません。' };
+  const odds = [2.8, 4.5, 6.0, 9.5, 14.0, 22.0, 35.0, 50.0];
+  const styles = ['先行', '差し', '逃げ', '先行', '差し', '追込', '先行', '差し'];
+  const lv = [4, 3, 3, 3, 3, 5, 2, 3];
+  d.horses = odds.map((o, i) => {
+    const h = newHorse(i + 1, 8);
+    h.name = `サンプル${i + 1}`;
+    h.jockey = `騎手${String.fromCharCode(65 + i)}`;
+    h.winOdds = String(o);
+    h.style = styles[i];
+    h.ratings = { ability: String(lv[i]), form: String(lv[i]), distance: String(lv[i]), course: '3', gate: '3', jockey: '3', going: '3' };
+    return h;
+  });
+  // 架空のオッズ（人気順に応じた目安値）
+  for (let a = 1; a <= 8; a++)
+    for (let b = a + 1; b <= 8; b++) {
+      const w = 1 + (odds[a - 1] * odds[b - 1]) ** 0.5 * 0.55;
+      d.odds.wide[`${a}-${b}`] = { min: w.toFixed(1), max: (w * 1.35).toFixed(1) };
+      for (let c = b + 1; c <= 8; c++) d.odds.trio[`${a}-${b}-${c}`] = (Math.cbrt(odds[a - 1] * odds[b - 1] * odds[c - 1]) * 3.2).toFixed(1);
+    }
+  return d;
+}
+
 function renderStep1() {
   const r = draft().race;
   const s = settings();
-  return `<section class="card">
+  const isEmpty = !draft().horses.length && !r.venue && !r.name;
+  return `${isEmpty ? `<section class="card"><p class="small">初めての方は、架空のサンプルで操作の流れを確認できます。</p><button class="btn" data-action="load-sample">サンプルを読み込む</button></section>` : ''}<section class="card">
     <h2>① レース情報</h2>
     <div class="grid2">
       ${field('開催日', input('race.date', r.date, 'type="date"'))}
@@ -624,8 +674,9 @@ function renderSettings() {
   <section class="card"><h2>データ管理</h2>
     <p class="hint">データはこのブラウザ内に保存されています。機種変更やブラウザのデータ削除に備えて定期的にバックアップしてください。</p>
     <div class="row gap">
-      <button class="btn" data-action="export">バックアップを書き出し(JSON)</button>
-      <label class="btn">バックアップを読み込み<input type="file" id="import-file" accept="application/json,.json" hidden></label>
+      <button class="btn" data-action="export">バックアップを書き出し</button>
+      <button class="btn" data-action="import-paste">バックアップを読み込み（貼り付け）</button>
+      <label class="btn">ファイルから読み込み<input type="file" id="import-file" accept="application/json,.json" hidden></label>
     </div>
     <button class="btn danger" data-action="wipe">全データを削除</button>
   </section>`;
@@ -633,50 +684,58 @@ function renderSettings() {
 
 // ---------- イベント ----------
 const actions = {
-  tab(el) {
+  async tab(el) {
     state.tab = el.dataset.tab;
     if (state.tab === 'history') state.viewId = null;
     if (state.tab === 'settings') state.settingsForm = null;
     render();
     window.scrollTo(0, 0);
   },
-  step(el) {
+  async step(el) {
     state.step = Number(el.dataset.step);
     render();
     window.scrollTo(0, 0);
   },
-  'add-horse'() {
+  async 'load-sample'() {
+    state.db.draft = sampleDraft();
+    persist(true);
+    state.step = 5;
+    render();
+    window.scrollTo(0, 0);
+    toast('サンプルを読み込みました（架空データ）');
+  },
+  async 'add-horse'() {
     const d = draft();
     const max = Math.max(0, ...d.horses.map((h) => Number(h.num) || 0));
     d.horses.push(newHorse(max + 1));
     persist();
     render();
   },
-  'make-rows'() {
+  async 'make-rows'() {
     const n = Number(document.getElementById('bulk-n').value);
     if (!(n >= 3 && n <= 18)) return toast('頭数は3〜18で入力してください');
     const d = draft();
-    if (d.horses.length && !confirm('入力済みの出走馬を置き換えます。よろしいですか？')) return;
+    if (d.horses.length && !(await ask('入力済みの出走馬を置き換えます。よろしいですか？'))) return;
     d.horses = Array.from({ length: n }, (_, i) => newHorse(i + 1, n));
     persist();
     render();
   },
-  'auto-frame'() {
+  async 'auto-frame'() {
     const d = draft();
     const n = Math.max(0, ...d.horses.map((h) => Number(h.num) || 0));
     d.horses.forEach((h) => (h.frame = String(frameOf(h.num, n) ?? '')));
     persist();
     render();
   },
-  'del-horse'(el) {
+  async 'del-horse'(el) {
     const d = draft();
     const h = d.horses[Number(el.dataset.idx)];
-    if (!confirm(`${h.num}番 ${h.name || ''} を削除しますか？（出走取消は「取消」にチェック）`)) return;
+    if (!(await ask(`${h.num}番 ${h.name || ''} を削除しますか？（出走取消は「取消」にチェック）`))) return;
     d.horses.splice(Number(el.dataset.idx), 1);
     persist();
     render();
   },
-  paste() {
+  async paste() {
     const text = document.getElementById('paste-area').value;
     const d = draft();
     let added = 0;
@@ -703,7 +762,7 @@ const actions = {
     render();
     toast(`${added}頭を取り込みました`);
   },
-  commit() {
+  async commit() {
     const d = draft();
     const snap = computeDraftPlan();
     if (snap.plan.status === 'incomplete') return toast('入力不足のため保存できません');
@@ -711,10 +770,10 @@ const actions = {
       let rec;
       if (d.reviseOf) {
         if (!d.revise.reason.trim() || !d.revise.newInfo.trim()) return toast('「新たに確認できた情報」と「変更理由」を入力してください');
-        if (!confirm('修正版として保存します。元の予想も履歴に残ります。よろしいですか？')) return;
+        if (!(await ask('修正版として保存します。元の予想も履歴に残ります。よろしいですか？'))) return;
         rec = commitRevision(state.db, d.reviseOf, snap, d.revise);
       } else {
-        if (!confirm('この予想を確定します。確定後は買い目を書き換えできません。よろしいですか？')) return;
+        if (!(await ask('この予想を確定します。確定後は買い目を書き換えできません。よろしいですか？'))) return;
         rec = commitNew(state.db, snap);
       }
       state.db.draft = null;
@@ -730,40 +789,40 @@ const actions = {
       toast(e.message);
     }
   },
-  'cancel-revise'() {
-    if (!confirm('修正を破棄します。よろしいですか？')) return;
+  async 'cancel-revise'() {
+    if (!(await ask('修正を破棄します。よろしいですか？'))) return;
     state.db.draft = null;
     persist(true);
     state.step = 1;
     render();
   },
-  'new-draft'() {
-    if (!confirm('入力中の内容を破棄して新しく作成しますか？')) return;
+  async 'new-draft'() {
+    if (!(await ask('入力中の内容を破棄して新しく作成しますか？'))) return;
     state.db.draft = newDraft();
     state.step = 1;
     persist(true);
     render();
   },
-  open(el) {
+  async open(el) {
     state.viewId = el.dataset.id;
     state.viewRev = null;
     state.resultForm = null;
     render();
     window.scrollTo(0, 0);
   },
-  back() {
+  async back() {
     state.viewId = null;
     state.resultForm = null;
     render();
   },
-  rev(el) {
+  async rev(el) {
     state.viewRev = Number(el.dataset.no);
     render();
   },
-  revise() {
+  async revise() {
     const rec = state.db.races.find((r) => r.id === state.viewId);
     if (!rec || rec.result) return;
-    if (state.db.draft && (state.db.draft.horses.length || state.db.draft.reviseOf) && !confirm('入力中の下書きは破棄されます。よろしいですか？')) return;
+    if (state.db.draft && (state.db.draft.horses.length || state.db.draft.reviseOf) && !(await ask('入力中の下書きは破棄されます。よろしいですか？'))) return;
     const snap = latestRevision(rec).snapshot;
     state.db.draft = {
       race: structuredCloneSafe(snap.race),
@@ -778,16 +837,16 @@ const actions = {
     render();
     window.scrollTo(0, 0);
   },
-  'edit-result'() {
+  async 'edit-result'() {
     const rec = state.db.races.find((r) => r.id === state.viewId);
     state.resultForm = structuredCloneSafe({ top3: rec.result.top3.map(String), widePayouts: rec.result.widePayouts || {}, trioPayout: rec.result.trioPayout ?? '' });
     render();
   },
-  'cancel-result'() {
+  async 'cancel-result'() {
     state.resultForm = null;
     render();
   },
-  'save-result'() {
+  async 'save-result'() {
     const rec = state.db.races.find((r) => r.id === state.viewId);
     const f = state.resultForm;
     const top3 = f.top3.map(Number);
@@ -805,14 +864,14 @@ const actions = {
     render();
     toast('結果を保存しました');
   },
-  delete() {
-    if (!confirm('この予想記録を完全に削除します。成績集計からも消えます。よろしいですか？')) return;
+  async delete() {
+    if (!(await ask('この予想記録を完全に削除します。成績集計からも消えます。よろしいですか？'))) return;
     state.db.races = state.db.races.filter((r) => r.id !== state.viewId);
     state.viewId = null;
     persist(true);
     render();
   },
-  'save-settings'() {
+  async 'save-settings'() {
     const f = state.settingsForm;
     const num = (v) => Number(v);
     const out = mergeSettings(null);
@@ -839,21 +898,50 @@ const actions = {
     render();
     toast('設定を保存しました');
   },
-  'reset-settings'() {
+  async 'reset-settings'() {
     state.settingsForm = mergeSettings(null);
     render();
   },
-  export() {
-    const blob = new Blob([exportJSON(state.db)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `keiba-ai-backup-${today()}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  async export() {
+    const json = exportJSON(state.db);
+    const box = modal(`<h3>バックアップ</h3>
+      <p class="hint">下の内容をすべてコピーして、メモアプリなどに保存してください。復元するときは「バックアップを読み込み」に貼り付けます。</p>
+      <textarea id="export-text" rows="10" readonly>${esc(json)}</textarea>
+      <div class="row gap"><button class="btn primary" data-m="copy">コピー</button><button class="btn" data-m="close">閉じる</button></div>`);
+    box.querySelector('[data-m="copy"]').onclick = async () => {
+      const ta = box.querySelector('#export-text');
+      try {
+        await navigator.clipboard.writeText(json);
+        toast('コピーしました');
+      } catch {
+        ta.focus();
+        ta.select();
+        toast('自動コピーできませんでした。選択された文字をコピーしてください');
+      }
+    };
+    box.querySelector('[data-m="close"]').onclick = () => box.remove();
   },
-  wipe() {
-    if (!confirm('全ての予想・結果・設定を削除します。元に戻せません。よろしいですか？')) return;
-    if (!confirm('本当に削除しますか？（バックアップ推奨）')) return;
+  async 'import-paste'() {
+    const box = modal(`<h3>バックアップを読み込み</h3>
+      <p class="hint">書き出したバックアップの内容を貼り付けてください。同じ予想（ID）は上書きしません。</p>
+      <textarea id="import-text" rows="10"></textarea>
+      <div class="row gap"><button class="btn primary" data-m="ok">読み込む</button><button class="btn" data-m="close">閉じる</button></div>`);
+    box.querySelector('[data-m="close"]').onclick = () => box.remove();
+    box.querySelector('[data-m="ok"]').onclick = () => {
+      try {
+        const added = importJSON(state.db, box.querySelector('#import-text').value);
+        persist(true);
+        box.remove();
+        toast(`${added}件の予想を読み込みました`);
+        render();
+      } catch (err) {
+        toast('読み込みに失敗しました: ' + err.message);
+      }
+    };
+  },
+  async wipe() {
+    if (!(await ask('全ての予想・結果・設定を削除します。元に戻せません。よろしいですか？'))) return;
+    if (!(await ask('本当に削除しますか？（バックアップ推奨）'))) return;
     state.db = { version: 1, settings: mergeSettings(null), races: [], draft: null };
     persist(true);
     state.settingsForm = null;

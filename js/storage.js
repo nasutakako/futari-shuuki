@@ -7,7 +7,15 @@ export function emptyDB() {
   return { version: 1, settings: mergeSettings(null), races: [], draft: null };
 }
 
-export function loadDB(storage = globalThis.localStorage) {
+function defaultStorage() {
+  try {
+    return globalThis.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function loadDB(storage = defaultStorage()) {
   try {
     const raw = storage?.getItem(KEY);
     if (!raw) return emptyDB();
@@ -19,7 +27,7 @@ export function loadDB(storage = globalThis.localStorage) {
   }
 }
 
-export function saveDB(db, storage = globalThis.localStorage) {
+export function saveDB(db, storage = defaultStorage()) {
   try {
     storage?.setItem(KEY, JSON.stringify(db));
     return true;
