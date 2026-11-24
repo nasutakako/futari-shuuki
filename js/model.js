@@ -237,6 +237,7 @@ export function analyzeRace(horses, settings) {
       jockey: h.jockey || '',
       style: h.style || '',
       memo: h.memo || '',
+      basis: Array.isArray(h.basis) ? h.basis : [],
       winOdds: parseOdds(h.winOdds),
       popularity: popRank.get(num),
       marketWin: market[i],

@@ -282,3 +282,8 @@ textarea { resize: vertical; }
 .howto li { display: flex; gap: 8px; align-items: baseline; }
 .howto span { flex: 0 0 22px; height: 22px; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
 .local a.btn { text-decoration: none; }
+.basis { margin: 2px 0 6px; }
+.basis ul { margin: 4px 0; padding-left: 18px; font-size: 12px; color: var(--muted); }
+.local textarea { margin: 10px 0 8px; }
+.local .btn.big { margin-bottom: 6px; }
+.howto li > span:last-child { flex: 1; }

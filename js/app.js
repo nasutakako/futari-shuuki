@@ -4,7 +4,10 @@ import { buildPlan, requiredCombos, selectCandidates } from './strategy.js';
 import { effectiveBudget, mergeSettings, RULE_MAX_BUDGET, VENUE_TYPE_LABEL, structuredCloneSafe } from './settings.js';
 import { loadDB, saveDB, commitNew, commitRevision, exportJSON, importJSON } from './storage.js';
 import { settle, aggregate, latestRevision } from './stats.js';
-import { jra, initJra, onJraChange, watchRace, requestJra } from './jra-bridge.js';
+import { jra, initJra, onJraChange, watchRace, requestJra, bestRaceData } from './jra-bridge.js';
+import { autoEvaluateRace } from './auto-eval.js';
+import { readPastedRace as readPasted } from './ai-read.js';
+const readPastedRace = (text) => readPasted(text, state.caps.sample);
 import { publicationSchedule, scheduleStatus, formatJst } from './jra-schedule.js';
 import { parseOddsPaste, parseHorsesPaste } from './paste-parse.js';
 
@@ -18,6 +21,9 @@ const state = {
   resultForm: null,
   settingsForm: null,
   jraSel: { date: null, venue: null, key: null },
+  autoGo: null,
+  aiBusy: false,
+  caps: { sample: null },
 };
 
 // ---------- ユーティリティ ----------
@@ -94,7 +100,7 @@ function settings() {
 // ---------- 下書き ----------
 function newDraft() {
   return {
-    race: { date: today(), venueType: 'central', venue: '', raceNo: '', name: '', surface: '芝', distance: '', going: '良', memo: '' },
+    race: { date: today(), venueType: 'central', venue: '', raceNo: '', name: '', surface: '芝', distance: '', going: '不明', memo: '' },
     horses: [],
     odds: { wide: {}, trio: {} },
     reviseOf: null,
@@ -283,12 +289,13 @@ function renderCentralPanel() {
 
 function raceRow(r) {
   const [title, ...rest] = String(r.name).split(' ');
-  const got = jra.races[r.key];
+  const got = bestRaceData(r.key);
   const on = state.jraSel.key === r.key;
+  const badge = got?.odds?.available ? '<span class="badge green">オッズあり</span>' : got || r.hasEntries ? '<span class="badge">出馬表・近走あり</span>' : '';
   return `<li><button class="race-row ${on ? 'on' : ''}" data-action="jra-pick" data-key="${esc(r.key)}" aria-pressed="${on}">
     <span class="rno">${r.raceNo}<small>R</small></span>
     <span class="rbody"><span class="rname">${esc(title)}</span><span class="rmeta">${esc(r.postTime)}発走・${esc(r.surface)}${r.distance || ''}m・${r.headcount || '—'}頭${rest.length ? '・' + esc(rest.join(' ')) : ''}</span></span>
-    ${got ? `<span class="badge ${got.odds?.available ? 'green' : 'gray'}">${got.odds?.available ? 'オッズ取得済' : '出馬表のみ'}</span>` : ''}
+    ${badge}
   </button></li>`;
 }
 
@@ -297,22 +304,24 @@ function renderJraRace(day) {
   if (!day || !key) return '';
   const r = day.races.find((x) => x.key === key);
   if (!r) return '';
-  const data = jra.races[key];
+  const data = bestRaceData(key);
   const sched = scheduleStatus(publicationSchedule(day.date, { name: r.name, grade: data?.race?.grade }));
   const odds = data?.odds;
   const req = jra.request;
   const busy = req && req.key === key && (req.status === 'pending' || req.status === 'running');
+  const waiting = state.autoGo?.key === key;
   let st;
-  if (busy) st = '<p class="state busy">JRAから取得中です（1〜2分）。この画面のままお待ちください。</p>';
-  else if (!data) st = '<p class="state">まだ取得していません。</p>';
+  if (busy || waiting) st = `<p class="state busy">${busy ? 'JRAから最新のオッズを取得中です（1〜2分）。' : '取得を依頼しました。'}取れしだい自動で予想を表示します。</p>`;
+  else if (!data) st = '<p class="state">まだ取得していません。「予想する」でJRAから出馬表・近走・オッズを取得します（1〜2分）。</p>';
   else {
     const nW = Object.keys(odds?.wide || {}).length;
     const nT = Object.keys(odds?.trio || {}).length;
     const scr = data.horses.filter((h) => h.scratched).map((h) => h.num);
+    const nPast = data.horses.filter((h) => h.past?.length).length;
     st = `<dl class="got">
         <dt>取得</dt><dd>${fmtTime(data.fetchedAt)}</dd>
-        <dt>出走</dt><dd>${data.horses.length - scr.length}頭${scr.length ? `（取消 ${scr.join('・')}番）` : ''}</dd>
-        <dt>オッズ</dt><dd>${odds?.available ? `${esc(odds.status || '')}／ワイド${nW}・三連複${nT}通り` : '<b>まだ発表されていません</b>'}</dd>
+        <dt>出走</dt><dd>${data.horses.length - scr.length}頭${scr.length ? `（取消 ${scr.join('・')}番）` : ''}・近走あり${nPast}頭</dd>
+        <dt>オッズ</dt><dd>${odds?.available ? `${esc(odds.status || '')}／ワイド${nW}・三連複${nT}通り` : '<b>未取得</b>（「予想する」で取得します）'}</dd>
       </dl>`;
   }
   return `<div class="race-card" id="race-card">
@@ -320,27 +329,31 @@ function renderJraRace(day) {
     <p class="rc-meta">${esc(day.date)} ${esc(r.postTime)}発走・${esc(r.surface)}${r.distance || ''}m・${r.headcount || '—'}頭</p>
     <ul class="rc-sched">${sched.map((i) => `<li class="${i.open ? 'open' : ''}"><span>${esc(i.label)}</span><span>${esc(i.label2)}〜</span><b>${i.open ? '公開済' : 'まだ'}</b></li>`).join('')}</ul>
     ${st}
-    <div class="rc-actions">
-      <button class="btn ${data ? '' : 'primary'}" data-action="jra-fetch-race" ${busy ? 'disabled' : ''}>${data ? '最新に更新' : 'JRAから取得'}</button>
-      ${data ? '<button class="btn primary" data-action="jra-apply">入力に反映 →</button>' : ''}
-    </div>
+    <button class="btn primary big" data-action="jra-predict" ${busy || waiting ? 'disabled' : ''}>${odds?.available ? 'このレースを予想する' : 'JRAから取得して予想する'}</button>
+    <p class="hint">出馬表・近4走から各馬を自動で評価し、オッズと合わせて買い目まで出します。${odds?.available ? '「オッズを最新に」で取り直せます。' : ''}</p>
+    ${odds?.available ? `<button class="btn sm" data-action="jra-fetch-race" ${busy || waiting ? 'disabled' : ''}>オッズを最新に</button>` : ''}
   </div>`;
 }
 
 function renderLocalPanel() {
+  const ai = !!state.caps.sample;
   return `<div class="local">
-    <div class="notice">地方競馬の公式サイトは、出馬表・オッズのページをプログラムで取得することを robots.txt で禁止しているため、自動取得はしません。公式サイトを開いて、表示された内容をコピー＆貼り付けしてください。</div>
+    <p class="small"><b>公式サイトのページを貼り付けるだけ</b>で、レース情報・出走馬・近走・オッズを${ai ? 'AIが' : ''}読み取ります。</p>
     <ol class="howto">
-      <li><span>1</span>下の「レース情報」で競馬場・レース番号などを入力</li>
-      <li><span>2</span>②出走馬で「まとめて貼り付け」（馬番・馬名・騎手・単勝）</li>
-      <li><span>3</span>④候補・オッズで「オッズをまとめて貼り付け」（ワイド・三連複）</li>
+      <li><span>1</span><span>地方競馬公式サイトでレースの「出馬表」を開き、ページ全体を選択してコピー</span></li>
+      <li><span>2</span><span>下の欄に貼り付け（続けて「ワイド」「3連複」のオッズのページも貼り付けOK）</span></li>
+      <li><span>3</span><span>「読み取って予想する」を押す</span></li>
     </ol>
-    <a class="btn" href="https://www.keiba.go.jp/" target="_blank" rel="noopener">地方競馬公式サイトを開く ↗</a>
+    <a class="btn sm" href="https://www.keiba.go.jp/" target="_blank" rel="noopener">地方競馬公式サイトを開く ↗</a>
+    <textarea id="local-paste" rows="6" placeholder="ここに貼り付け（何ページ分でもまとめてOK）"></textarea>
+    <button class="btn primary big" data-action="local-read" ${state.aiBusy ? 'disabled' : ''}>${state.aiBusy ? '読み取り中…（30秒〜1分）' : '読み取って予想する'}</button>
+    ${ai ? '' : '<p class="hint">この画面ではAIが使えないため、表の形式から読み取ります（読めない場合があります）。</p>'}
+    <p class="hint">公式サイトはプログラムによる取得を禁止しているため（robots.txt）、自動では取りに行きません。貼り付けた内容だけを使います。</p>
     <div class="next">
       <p class="next-title">発売時間（即PATでの地方競馬） <small>JRA公式FAQより</small></p>
       <div class="next-row"><span class="next-day">通常</span><span class="pub"><em>オッズ</em>当日10:00〜発走2分前</span></div>
       <div class="next-row"><span class="next-day">ナイター</span><span class="pub"><em>オッズ</em>当日12:00〜発走2分前</span></div>
-      <p class="hint">名古屋・高知のナイターは時間が異なります。前日発売・夜間発売はありません。開催日程は公式サイトで確認してください。</p>
+      <p class="hint">名古屋・高知のナイターは時間が異なります。前日発売・夜間発売はありません。</p>
     </div>
   </div>`;
 }
@@ -350,42 +363,60 @@ function updateJraPanel() {
   if (el) el.innerHTML = renderJraPanel();
 }
 
-/** 取得データを下書きに反映（同じ馬番・馬名の評価・脚質・メモは残す） */
-function applyJraRace(data) {
+/**
+ * 取得・読み取りしたデータを下書きに反映し、近走から自動で評価する。
+ * 手で直した評価・脚質（manual）は上書きしない。同じ馬番でも別の馬なら引き継がない。
+ */
+function applyRaceData(data, venueType = 'central') {
   const d = draft();
   const old = new Map(d.horses.map((h) => [`${h.num}:${h.name}`, h]));
+  const rc = data.race || {};
   d.race = {
     ...d.race,
-    date: data.race.date || d.race.date,
-    venueType: 'central',
-    venue: data.race.venue || d.race.venue,
-    raceNo: String(data.race.raceNo ?? d.race.raceNo),
-    name: data.race.name || d.race.name,
-    surface: data.race.surface || d.race.surface,
-    distance: data.race.distance ? String(data.race.distance) : d.race.distance,
+    date: rc.date || d.race.date,
+    venueType,
+    venue: rc.venue || d.race.venue,
+    raceNo: rc.raceNo != null && rc.raceNo !== '' ? String(rc.raceNo) : d.race.raceNo,
+    name: rc.name || d.race.name,
+    surface: rc.surface || d.race.surface,
+    distance: rc.distance ? String(rc.distance) : d.race.distance,
   };
-  d.horses = data.horses.map((h) => {
+  const evals = autoEvaluateRace(data.horses || [], { distance: d.race.distance, surface: d.race.surface, venue: d.race.venue, going: d.race.going });
+  d.horses = (data.horses || []).map((h) => {
     const prev = old.get(`${h.num}:${h.name}`);
+    const ev = evals.get(Number(h.num));
+    const manual = prev?.manual || {};
+    const ratings = {};
+    for (const k of ['ability', 'form', 'distance', 'course', 'pace', 'gate', 'jockey', 'going']) {
+      if (manual[k]) ratings[k] = prev.ratings?.[k] ?? '';
+      else if (ev && ev.ratings[k] != null) ratings[k] = String(ev.ratings[k]);
+    }
     return {
       num: String(h.num),
       frame: h.frame ? String(h.frame) : '',
       name: h.name,
       jockey: h.jockey || '',
-      winOdds: h.winOdds != null ? String(h.winOdds) : '',
-      style: prev?.style || '',
+      winOdds: h.winOdds != null && h.winOdds !== '' ? String(h.winOdds) : '',
+      style: prev?.manualStyle ? prev.style : ev?.style || prev?.style || '',
       scratched: !!h.scratched,
-      ratings: prev?.ratings || {},
+      ratings,
+      manual,
+      manualStyle: !!prev?.manualStyle,
+      basis: ev?.basis || [],
       memo: prev?.memo || '',
     };
   });
-  const wide = {};
-  for (const [k, v] of Object.entries(data.odds?.wide || {})) wide[k] = { min: String(v.min), max: String(v.max ?? v.min) };
-  const trio = {};
-  for (const [k, v] of Object.entries(data.odds?.trio || {})) trio[k] = String(v);
-  d.odds = { wide, trio };
-  d.jra = { key: data.key, fetchedAt: data.fetchedAt, oddsStatus: data.odds?.status || '', oddsAvailable: !!data.odds?.available };
+  if (data.odds) {
+    const wide = {};
+    for (const [k, v] of Object.entries(data.odds.wide || {})) wide[k] = { min: String(v.min ?? v[0]), max: String(v.max ?? v[1] ?? v.min ?? v[0]) };
+    const trio = {};
+    for (const [k, v] of Object.entries(data.odds.trio || {})) trio[k] = String(v);
+    if (Object.keys(wide).length || Object.keys(trio).length || venueType === 'central') d.odds = { wide, trio };
+  }
+  d.jra = venueType === 'central' ? { key: data.key, fetchedAt: data.fetchedAt, oddsStatus: data.odds?.status || '', oddsAvailable: !!data.odds?.available } : { source: '貼り付け', fetchedAt: new Date().toISOString(), oddsStatus: '貼り付け時点', oddsAvailable: true };
   persist(true);
 }
+const applyJraRace = (data) => applyRaceData(data, 'central');
 
 function renderStep1() {
   const r = draft().race;
@@ -479,6 +510,7 @@ function renderStep3() {
         <div class="eval-head"><b>${circ(h.num)} ${esc(h.name || '(馬名未入力)')}</b>
           <span class="muted">${esc(h.jockey)} ${h.style ? '・' + esc(h.style) : ''} ${row ? `・${row.popularity}番人気 ${row.winOdds}倍` : ''}</span></div>
         <div class="eval-score" id="score-${i}">${row ? scoreBadge(row) : ''}</div>
+        ${h.basis?.length ? `<details class="basis"><summary>自動評価の根拠${Object.keys(h.manual || {}).length ? `（手で直した項目: ${Object.keys(h.manual).map((k) => FACTORS.find((f) => f.key === k)?.label || k).join('・')}）` : ''}</summary><ul>${h.basis.map((b) => `<li>${esc(b)}</li>`).join('')}</ul></details>` : ''}
         <div class="grid-eval">${sel}</div>
         ${field('根拠メモ', `<textarea data-bind="horses.${i}.memo" rows="2" placeholder="評価の根拠（近走内容・適性など）">${esc(h.memo)}</textarea>`, 'full')}
       </div>`;
@@ -486,7 +518,7 @@ function renderStep3() {
     .join('');
   return `<section class="card">
     <h2>③ 馬の評価</h2>
-    <p class="hint">各項目を1〜5で評価（3が平均）。確認できない項目は「不明」のままにしてください。網羅率が${Math.round(settings().minCoverage * 100)}%未満の馬は根拠不足として候補から外れます。</p>
+    <p class="hint">JRAから取得・貼り付けで読み取ったレースは、近走成績から<b>自動で評価済み</b>です（出走馬どうしで比べて3が平均）。直したい項目だけ変更してください。手で直した項目は、オッズを取り直しても上書きしません。確認できない項目は「不明」のままにしてください。網羅率が${Math.round(settings().minCoverage * 100)}%未満の馬は根拠不足として候補から外れます。</p>
     <div class="notice">${esc(pace.text)}</div>
     ${a.ok ? '' : `<div class="notice warn">${a.errors.map(esc).join('<br>')}</div>`}
     ${cards || '<p class="empty">先に出走馬を入力してください。</p>'}
@@ -635,7 +667,11 @@ function renderPrediction(snap, opts = {}) {
       const bad = c.factors.filter((f) => f.value !== null && f.value <= 2).map((f) => f.label + (f.auto ? '(自動)' : ''));
       const unk = c.factors.filter((f) => f.value === null).map((f) => f.label);
       let gap = '';
-      if (c.valueRatio >= 1.1) gap = `${c.popularity}番人気だが、推定複勝率は市場評価の${c.valueRatio.toFixed(2)}倍。実力に対して人気が低いと判断。`;
+      if (c.valueRatio >= 1.1)
+        gap =
+          c.popularity <= 3
+            ? `${c.popularity}番人気。推定複勝率は市場評価の${c.valueRatio.toFixed(2)}倍で、人気以上に信頼できると判断。`
+            : `${c.popularity}番人気だが、推定複勝率は市場評価の${c.valueRatio.toFixed(2)}倍。実力に対して人気が低いと判断。`;
       else if (c.valueRatio <= 0.9) gap = `人気ほどの信頼度はない（市場評価の${c.valueRatio.toFixed(2)}倍）が、3着以内率は基準を満たす。`;
       else gap = '人気と評価がおおむね一致。';
       return `<div class="horse-pick">
@@ -643,7 +679,8 @@ function renderPrediction(snap, opts = {}) {
         <div class="small">推定複勝率 <b>${pct(c.modelTop3)}</b>（市場 ${pct(c.marketTop3)}）・総合評価 ${c.score === null ? '—' : c.score.toFixed(2)}</div>
         <div class="small">${good.length ? `強み: ${good.join('、')}　` : ''}${bad.length ? `不安: ${bad.join('、')}　` : ''}${unk.length ? `<span class="muted">不明: ${unk.join('、')}</span>` : ''}</div>
         <div class="small">${esc(gap)}</div>
-        ${c.memo ? `<div class="memo small">根拠: ${esc(c.memo)}</div>` : ''}
+        ${c.basis?.length ? `<div class="small muted">${c.basis.slice(0, 3).map(esc).join('<br>')}</div>` : ''}
+        ${c.memo ? `<div class="memo small">メモ: ${esc(c.memo)}</div>` : ''}
       </div>`;
     })
     .join('');
@@ -963,6 +1000,61 @@ const actions = {
     render();
     toast(`ワイド${nW}件・三連複${nT}件を取り込みました${r.skipped ? `（見出しなど${r.skipped}行は読み飛ばし）` : ''}`);
   },
+  async 'jra-predict'() {
+    const key = state.jraSel.key;
+    const day = (jra.week?.days || []).find((d) => d.races.some((x) => x.key === key));
+    const r = day?.races.find((x) => x.key === key);
+    if (!r) return;
+    const d = draft();
+    if (d.horses.length && d.jra?.key !== key && d.race.name && !(await ask('入力中のレースを、このレースに置き換えます。よろしいですか？'))) return;
+    const data = bestRaceData(key);
+    if (data) applyJraRace(data);
+    const got = jra.races[key];
+    const fresh = got?.odds?.available && (/最終/.test(got.odds.status || '') || Date.now() - new Date(got.fetchedAt).getTime() < 15 * 60e3);
+    if (fresh) {
+      state.step = 5;
+      render();
+      window.scrollTo(0, 0);
+      return;
+    }
+    try {
+      await requestJra('race', { entryCname: r.entryCname, key, label: `${day.venue}${r.raceNo}R` });
+      state.autoGo = { key, since: Date.now() };
+      toast('JRAからオッズを取得中（1〜2分）。取れしだい予想を表示します');
+    } catch (e) {
+      toast(e.message);
+      if (data?.odds?.available) {
+        state.step = 5;
+        render();
+        return;
+      }
+    }
+    updateJraPanel();
+  },
+  async 'local-read'() {
+    const text = document.getElementById('local-paste')?.value || '';
+    if (!text.trim()) return toast('公式サイトのページをコピーして貼り付けてください');
+    state.aiBusy = true;
+    updateJraPanel();
+    try {
+      const parsed = await readPastedRace(text);
+      if (!parsed.horses.length) throw new Error('出走馬を読み取れませんでした。出馬表のページ全体をコピーして貼り付けてください');
+      const d = draft();
+      if (d.horses.length && d.race.name && parsed.race.name && d.race.name !== parsed.race.name && !(await ask('入力中のレースを、読み取ったレースに置き換えます。よろしいですか？'))) return;
+      applyRaceData(parsed, 'local');
+      const nOdds = Object.keys(parsed.odds.wide).length + Object.keys(parsed.odds.trio).length;
+      const nPast = parsed.horses.filter((h) => h.past?.length).length;
+      state.step = nOdds ? 5 : 4;
+      render();
+      window.scrollTo(0, 0);
+      toast(`${parsed.horses.length}頭（近走あり${nPast}頭）・オッズ${nOdds}件を読み取りました${nOdds ? '' : '。オッズのページも貼り付けてください'}`);
+    } catch (e) {
+      toast(e.message || '読み取りに失敗しました');
+    } finally {
+      state.aiBusy = false;
+      updateJraPanel();
+    }
+  },
   async 'jra-fetch-race'() {
     const day = (jra.week?.days || []).find((d) => d.races.some((x) => x.key === state.jraSel.key));
     const r = day?.races.find((x) => x.key === state.jraSel.key);
@@ -1264,6 +1356,13 @@ function onInput(e) {
     setPath(state.resultForm, el.dataset.bind, val);
   } else {
     setPath(draft(), el.dataset.bind, val);
+    const mr = el.dataset.bind.match(/^horses\.(\d+)\.ratings\.(\w+)$/);
+    if (mr) {
+      const h = draft().horses[Number(mr[1])];
+      h.manual = { ...(h.manual || {}), [mr[2]]: true };
+    }
+    const ms = el.dataset.bind.match(/^horses\.(\d+)\.style$/);
+    if (ms) draft().horses[Number(ms[1])].manualStyle = true;
     persist();
   }
   if (e.type === 'change' && el.dataset.rerender) render();
@@ -1297,8 +1396,33 @@ function updateScore(idx) {
 }
 
 onJraChange(() => {
+  const ag = state.autoGo;
+  if (ag) {
+    const got = jra.races[ag.key];
+    if (got && new Date(got.fetchedAt).getTime() > ag.since - 60e3) {
+      state.autoGo = null;
+      applyJraRace(bestRaceData(ag.key));
+      state.tab = 'new';
+      state.step = 5;
+      render();
+      window.scrollTo(0, 0);
+      toast(got.odds?.available ? '最新のオッズで予想しました' : 'オッズがまだ発表されていません（出馬表と近走で評価済み）');
+      return;
+    }
+    const req = jra.request;
+    if (req?.key === ag.key && req.status === 'error') {
+      state.autoGo = null;
+      toast('取得に失敗しました: ' + (req.message || ''));
+    }
+  }
   if (state.tab === 'new' && state.step === 1) updateJraPanel();
 });
+globalThis.window?.claude?.use?.('sample')
+  .then((sm) => {
+    state.caps.sample = sm;
+    updateJraPanel();
+  })
+  .catch(() => {});
 initJra();
 
 render();

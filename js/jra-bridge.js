@@ -16,7 +16,8 @@ export const jra = {
   ready: false, // db の可否が判明したか
   week: null,
   request: null,
-  races: {}, // key -> data
+  races: {}, // key -> オッズまで取得したデータ（jra_races）
+  entries: {}, // key -> 定期取得の出馬表・近走（jra_entries）
   lastFireError: null,
 };
 const raceSubs = new Map();
@@ -69,18 +70,33 @@ export function watchRace(key) {
   if (!jra.db || !key || raceSubs.has(key)) return;
   if (raceSubs.size >= 8) {
     // 古い購読から解除（購読上限対策）
-    const [k, unsub] = raceSubs.entries().next().value;
-    unsub();
+    const [k, unsubs] = raceSubs.entries().next().value;
+    unsubs.forEach((u) => u());
     raceSubs.delete(k);
   }
-  const unsub = jra.db.doc(`jra_races/${key}`).onSnapshot(
+  const u1 = jra.db.doc(`jra_races/${key}`).onSnapshot(
     (s) => {
       if (s.exists) jra.races[key] = s.data();
       emit();
     },
     () => emit()
   );
-  raceSubs.set(key, unsub);
+  const u2 = jra.db.doc(`jra_entries/${key}`).onSnapshot(
+    (s) => {
+      if (s.exists) jra.entries[key] = s.data();
+      emit();
+    },
+    () => emit()
+  );
+  raceSubs.set(key, [u1, u2]);
+}
+
+/** そのレースで使える最新のデータ（オッズ取得分と定期取得分の新しい方） */
+export function bestRaceData(key) {
+  const a = jra.races[key];
+  const b = jra.entries[key];
+  if (a && b) return new Date(a.fetchedAt) >= new Date(b.fetchedAt) ? a : { ...b, odds: a.odds?.available ? a.odds : b.odds };
+  return a || b || null;
 }
 
 const FIRE_ERRORS = {

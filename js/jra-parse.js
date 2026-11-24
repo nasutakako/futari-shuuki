@@ -146,6 +146,41 @@ function rowNum(row, last) {
   return null;
 }
 
+/** 出馬表の近走セル（前走〜4走前）。出走していない欄は null */
+export function parsePastRun(cell) {
+  const g = (re) => text((cell.match(re) || [])[1] || '');
+  const date = g(/class="date">([\s\S]*?)<\/div>/);
+  const dm = date.match(/(\d{4})年(\d{1,2})月(\d{1,2})日/);
+  if (!dm) return null;
+  const placeTxt = g(/class="place">([\s\S]*?)<\/div>/);
+  const distTxt = g(/class="dist">([\s\S]*?)<\/span>/);
+  const dd = distTxt.match(/(\d{3,4})\s*(芝|ダ|障)/);
+  const margin = (cell.match(/class="fin">[\s\S]*?\((-?[\d.]+)\)/) || [])[1];
+  const corners = [...(cell.match(/class="corner_list">([\s\S]*?)<\/ul>/) || ['', ''])[1].matchAll(/<li[^>]*>(\d+)<\/li>/g)].map((m) => Number(m[1]));
+  const place = num((placeTxt.match(/^(\d+)/) || [])[1]);
+  const gradeImg = (cell.match(/icon_grade_s_(g\d|jg\d|l|op)/i) || [])[1] || '';
+  return {
+    date: `${dm[1]}-${dm[2].padStart(2, '0')}-${dm[3].padStart(2, '0')}`,
+    venue: g(/class="rc">([\s\S]*?)<\/div>/),
+    name: g(/class="name">([\s\S]*?)<\/div>/),
+    grade: gradeImg.toUpperCase(),
+    place,
+    placeText: placeTxt,
+    field: num(g(/class="max">([\s\S]*?)<span/)),
+    gate: num(g(/class="gate">([\s\S]*?)<span/)),
+    pop: num(g(/class="pop">([\s\S]*?)<span/)),
+    jockey: g(/class="jockey">([\s\S]*?)<\/div>/),
+    distance: dd ? Number(dd[1]) : null,
+    surface: dd ? (dd[2] === '芝' ? '芝' : dd[2] === 'ダ' ? 'ダート' : '障害') : '',
+    time: g(/class="time">([\s\S]*?)<\/p>/),
+    going: g(/class="condition">([\s\S]*?)<\/span>/),
+    corners,
+    last3f: num((g(/class="f3">([\s\S]*?)<\/div>/).match(/3F\s*([\d.]+)/) || [])[1]),
+    // 着差（秒）。1着のときは2着との差なので負の値（リード）にする
+    margin: margin !== undefined && num(margin) !== null ? (place === 1 ? -Math.abs(num(margin)) : num(margin)) : null,
+  };
+}
+
 /** 出馬表（1レース） */
 export function parseEntryRace(html) {
   const race = parseRaceHeader(html);
@@ -161,7 +196,10 @@ export function parseEntryRace(html) {
     const oddsTxt = text((row.match(/class="odds_line">[\s\S]*?class="num">([\s\S]*?)<\/span>/) || [])[1] || '');
     const pop = num((text((row.match(/class="pop_rank">([\s\S]*?)<\/span>\s*\)?/) || [])[1] || '').match(/\d+/) || [])[0]);
     const jockey = text((row.match(/<p class="jockey">([\s\S]*?)<\/p>/) || [])[1] || '');
-    horses.push({ num: n.num, frame, name, jockey, winOdds: n.scratched ? null : num(oddsTxt), popularity: n.scratched ? null : pop, scratched: n.scratched });
+    const past = [...row.matchAll(/<td class="past[^"]*"[^>]*>([\s\S]*?)<\/td>/g)].map((m) => parsePastRun(m[1])).filter(Boolean);
+    const sexAge = text((row.match(/<p class="age">([\s\S]*?)<\/p>/) || [])[1] || '');
+    const weight = num(text((row.match(/<p class="weight">([\s\S]*?)<span/) || [])[1] || ''));
+    horses.push({ num: n.num, frame, name, jockey, winOdds: n.scratched ? null : num(oddsTxt), popularity: n.scratched ? null : pop, scratched: n.scratched, sexAge, weight, past });
   }
   const oddsLink = findLinks(html).find((l) => l.path === '/JRADB/accessO.html' && /^pw151ou/.test(l.cname));
   return { race, horses, oddsCname: oddsLink ? oddsLink.cname : null };
