@@ -113,6 +113,7 @@ function newDraft() {
 }
 function draft() {
   if (!state.db.draft) state.db.draft = newDraft();
+  if (!SHOW_LOCAL && state.db.draft.race.venueType === 'local' && !state.db.draft.reviseOf) state.db.draft.race.venueType = 'central';
   return state.db.draft;
 }
 function newHorse(num, headcount) {
@@ -239,7 +240,11 @@ const mdw = (date) => {
   return `${m}/${d}(${WDAY[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]})`;
 };
 
+// 地方競馬は今は使わない（データの質がそろう中央競馬に絞る）。戻すときは true にする
+const SHOW_LOCAL = false;
+
 function renderJraPanel() {
+  if (!SHOW_LOCAL) return renderCentralPanel();
   const vt = draft().race.venueType;
   const seg = `<div class="seg" role="tablist">
       <button class="${vt === 'central' ? 'on' : ''}" data-action="vt" data-vt="central" role="tab" aria-selected="${vt === 'central'}">中央競馬（JRA）</button>
