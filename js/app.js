@@ -6,7 +6,7 @@ import { loadDB, saveDB, commitNew, commitRevision, exportJSON, importJSON } fro
 import { settle, aggregate, latestRevision } from './stats.js';
 import { jra, initJra, onJraChange, watchRace, requestJra, bestRaceData } from './jra-bridge.js';
 import { autoEvaluateRace } from './auto-eval.js';
-import { readPastedRace as readPasted } from './ai-read.js';
+import { readPastedRace as readPasted, readScreenshots } from './ai-read.js';
 const readPastedRace = (text) => readPasted(text, state.caps.sample);
 import { publicationSchedule, scheduleStatus, formatJst } from './jra-schedule.js';
 import { parseOddsPaste, parseHorsesPaste } from './paste-parse.js';
@@ -25,7 +25,9 @@ const state = {
   view: 'quick', // quick=かんたん予想 / wizard=詳しく入力
   quick: null, // {key} または {local:true}
   aiBusy: false,
-  caps: { sample: null },
+  caps: { sample: null, imagesOk: null },
+  localFiles: [],
+  aiMsg: '',
 };
 
 // ---------- ユーティリティ ----------
@@ -338,19 +340,30 @@ function renderJraRace(day) {
 }
 
 function renderLocalPanel() {
-  const ai = !!state.caps.sample;
+  const n = state.localFiles?.length || 0;
+  const imgOk = state.caps.imagesOk;
   return `<div class="local">
-    <p class="small"><b>公式サイトのページを貼り付けるだけ</b>で、レース情報・出走馬・近走・オッズを${ai ? 'AIが' : ''}読み取ります。</p>
-    <ol class="howto">
-      <li><span>1</span><span>地方競馬公式サイトでレースの「出馬表」を開き、ページ全体を選択してコピー</span></li>
-      <li><span>2</span><span>下の欄に貼り付け（続けて「ワイド」「3連複」のオッズのページも貼り付けOK）</span></li>
-      <li><span>3</span><span>「読み取って予想する」を押す</span></li>
-    </ol>
-    <a class="btn sm" href="https://www.keiba.go.jp/" target="_blank" rel="noopener">地方競馬公式サイトを開く ↗</a>
-    <textarea id="local-paste" rows="6" placeholder="ここに貼り付け（何ページ分でもまとめてOK）"></textarea>
-    <button class="btn primary big" data-action="local-read" ${state.aiBusy ? 'disabled' : ''}>${state.aiBusy ? '読み取り中…（30秒〜1分）' : '読み取って予想する'}</button>
-    ${ai ? '' : '<p class="hint">この画面ではAIが使えないため、表の形式から読み取ります（読めない場合があります）。</p>'}
-    <p class="hint">公式サイトはプログラムによる取得を禁止しているため（robots.txt）、自動では取りに行きません。貼り付けた内容だけを使います。</p>
+    <p class="lead">スクショを選ぶだけで、AIが読み取って予想します。</p>
+    <div class="shots-guide">
+      <p class="q-sub">撮る画面（どのサイト・アプリでもOK）</p>
+      <ol class="howto">
+        <li><span>1</span><span><b>出馬表</b>（馬名・騎手・前走の成績が見える画面。縦に長ければ2〜3枚に分けて）</span></li>
+        <li><span>2</span><span><b>ワイドのオッズ</b>（人気順の一覧でOK）</span></li>
+        <li><span>3</span><span><b>3連複のオッズ</b>（あれば。人気順の上の方だけでOK）</span></li>
+      </ol>
+      <p class="hint">地方競馬公式・netkeiba・SPAT4・楽天競馬など、普段見ている画面で構いません。</p>
+    </div>
+    ${
+      imgOk === false
+        ? '<div class="notice warn">この画面ではAIに画像を送れません。claude.ai 上で開いてください。下の「文字を貼り付ける」も使えます。</div>'
+        : `<label class="btn big pick">${n ? `スクショ ${n}枚 選択中（選び直す）` : 'スクショを選ぶ'}<input type="file" id="local-shots" accept="image/*" multiple hidden></label>
+    <button class="btn primary big" data-action="local-shots-read" ${!n || state.aiBusy ? 'disabled' : ''}>${state.aiBusy ? esc(state.aiMsg || '読み取り中…（30秒〜1分）') : '読み取って予想する'}</button>`
+    }
+    <details class="paste-alt"><summary>文字を貼り付ける場合</summary>
+      <p class="hint">ページを全選択してコピーし、貼り付けてください。</p>
+      <textarea id="local-paste" rows="5" placeholder="ここに貼り付け"></textarea>
+      <button class="btn" data-action="local-read" ${state.aiBusy ? 'disabled' : ''}>読み取って予想する</button>
+    </details>
     <div class="next">
       <p class="next-title">発売時間（即PATでの地方競馬） <small>JRA公式FAQより</small></p>
       <div class="next-row"><span class="next-day">通常</span><span class="pub"><em>オッズ</em>当日10:00〜発走2分前</span></div>
@@ -1161,6 +1174,26 @@ const actions = {
     }
     updateJraPanel();
   },
+  async 'local-shots-read'() {
+    const files = state.localFiles || [];
+    if (!files.length) return toast('スクショを選んでください');
+    state.aiBusy = true;
+    state.aiMsg = '';
+    updateJraPanel();
+    try {
+      const parsed = await readScreenshots(files, state.caps.sample, (m) => {
+        state.aiMsg = m;
+        updateJraPanel();
+      });
+      await finishLocalRead(parsed);
+      state.localFiles = [];
+    } catch (e) {
+      toast(e.message || '読み取りに失敗しました');
+    } finally {
+      state.aiBusy = false;
+      updateJraPanel();
+    }
+  },
   async 'local-read'() {
     const text = document.getElementById('local-paste')?.value || '';
     if (!text.trim()) return toast('公式サイトのページをコピーして貼り付けてください');
@@ -1168,17 +1201,7 @@ const actions = {
     updateJraPanel();
     try {
       const parsed = await readPastedRace(text);
-      if (!parsed.horses.length) throw new Error('出走馬を読み取れませんでした。出馬表のページ全体をコピーして貼り付けてください');
-      const d = draft();
-      if (d.horses.length && d.race.name && parsed.race.name && d.race.name !== parsed.race.name && !(await ask('入力中のレースを、読み取ったレースに置き換えます。よろしいですか？'))) return;
-      applyRaceData(parsed, 'local');
-      const nOdds = Object.keys(parsed.odds.wide).length + Object.keys(parsed.odds.trio).length;
-      const nPast = parsed.horses.filter((h) => h.past?.length).length;
-      state.view = 'quick';
-      state.quick = { local: true };
-      render();
-      window.scrollTo(0, 0);
-      toast(`${parsed.horses.length}頭（近走あり${nPast}頭）・オッズ${nOdds}件を読み取りました${nOdds ? '' : '。オッズのページも貼り付けてください'}`);
+      await finishLocalRead(parsed);
     } catch (e) {
       toast(e.message || '読み取りに失敗しました');
     } finally {
@@ -1477,7 +1500,7 @@ root.addEventListener('click', (e) => {
 
 function onInput(e) {
   const el = e.target;
-  if (el.id === 'import-file') return;
+  if (el.id === 'import-file' || el.id === 'local-shots') return;
   const val = el.type === 'checkbox' ? el.checked : el.value;
   if (el.dataset.sbind) {
     setPath(state.settingsForm, el.dataset.sbind, val);
@@ -1504,6 +1527,12 @@ function onInput(e) {
 root.addEventListener('input', onInput);
 root.addEventListener('change', onInput);
 
+root.addEventListener('change', (e) => {
+  if (e.target.id !== 'local-shots') return;
+  state.localFiles = [...(e.target.files || [])];
+  updateJraPanel();
+});
+
 root.addEventListener('change', async (e) => {
   if (e.target.id !== 'import-file') return;
   const file = e.target.files?.[0];
@@ -1525,6 +1554,21 @@ function updateScore(idx) {
   const row = (a.horses || []).find((x) => x.num === Number(h.num));
   const el = document.getElementById(`score-${idx}`);
   if (el && row) el.innerHTML = scoreBadge(row);
+}
+
+/** 地方：読み取った結果を反映して予想画面へ */
+async function finishLocalRead(parsed) {
+  if (!parsed.horses.length) throw new Error('出走馬を読み取れませんでした。出馬表の画面（馬名が並んでいる画面）を含めてください');
+  const d = draft();
+  if (d.horses.length && d.race.name && parsed.race.name && d.race.name !== parsed.race.name && !(await ask('入力中のレースを、読み取ったレースに置き換えます。よろしいですか？'))) return;
+  applyRaceData(parsed, 'local');
+  const nOdds = Object.keys(parsed.odds.wide).length + Object.keys(parsed.odds.trio).length;
+  const nPast = parsed.horses.filter((h) => h.past?.length).length;
+  state.view = 'quick';
+  state.quick = { local: true };
+  render();
+  window.scrollTo(0, 0);
+  toast(`${parsed.horses.length}頭（近走あり${nPast}頭）・オッズ${nOdds}件を読み取りました${nOdds ? '' : '。ワイドのオッズ画面のスクショも追加してください'}`);
 }
 
 /** レースの最新情報（出馬表・近走・オッズ）の取得を依頼する */
@@ -1572,8 +1616,10 @@ onJraChange(() => {
   } else if (state.tab === 'new' && state.step === 1) updateJraPanel();
 });
 globalThis.window?.claude?.use?.('sample')
-  .then((sm) => {
+  .then(async (sm) => {
     state.caps.sample = sm;
+    const lim = sm ? await sm.limits().catch(() => null) : null;
+    state.caps.imagesOk = !!lim?.images;
     updateJraPanel();
   })
   .catch(() => {});

@@ -116,3 +116,75 @@ export async function readPastedRace(text, sample) {
     odds: { wide: odds.wide, trio: odds.trio },
   };
 }
+
+// ---------------- スクリーンショットから読む ----------------
+function imagePrompt(nImages) {
+  return `添付の画像${nImages}枚は、競馬サイトやアプリ（地方競馬公式サイト、netkeiba、SPAT4、楽天競馬など）の画面のスクリーンショットです。
+同じ1レースの「出馬表」「近走成績」「単勝オッズ」「ワイドオッズ」「3連複オッズ」などが写っています（一部だけの場合もあります）。
+画像に写っている内容だけを、次のJSONにしてください。写っていない値は入れないこと（推測・補完・計算での穴埋めは禁止）。読み取りに自信がない数字は入れないこと。JSONのみを出力すること。
+
+{"race":{"date":"YYYY-MM-DD","venue":"競馬場名（例: 大井）","raceNo":数値,"name":"レース名","surface":"芝 または ダート","distance":数値},
+ "horses":[{"num":馬番,"frame":枠番,"name":"馬名","jockey":"騎手名","winOdds":単勝オッズ,"scratched":出走取消・除外ならtrue,
+   "past":[{"date":"YYYY-MM-DD","venue":"競馬場名","distance":距離m,"surface":"芝 または ダート","place":着順,"field":出走頭数,"pop":人気,"margin":勝ち馬とのタイム差(秒)・1着なら2着との差を負の数,"going":"良/稍重/重/不良","corners":[コーナー通過順位の数値...],"last3f":上がり3ハロン(秒)}]}],
+ "wide":{"1-2":[下限オッズ,上限オッズ]},
+ "trio":{"1-2-3":オッズ}}
+
+ルール:
+- 近走は新しい順に最大5走。着差が秒で写っていなければ margin は入れない。年が写っていない日付は入れない。
+- 馬番の組み合わせは小さい順に "-" でつなぐ。ワイドのオッズが1つだけなら [そのオッズ, そのオッズ]。
+- 写っていない項目は省略し、オッズが写っていなければ wide・trio は空のオブジェクト。`;
+}
+
+export function mergeRead(a, b) {
+  const race = { ...a.race };
+  for (const [k, v] of Object.entries(b.race)) if (v !== '' && v != null && (race[k] === '' || race[k] == null)) race[k] = v;
+  const byNum = new Map(a.horses.map((h) => [h.num, { ...h }]));
+  for (const h of b.horses) {
+    const cur = byNum.get(h.num);
+    if (!cur) byNum.set(h.num, { ...h });
+    else {
+      for (const k of ['frame', 'name', 'jockey', 'winOdds']) if (!cur[k] && h[k]) cur[k] = h[k];
+      cur.scratched = cur.scratched || h.scratched;
+      if ((h.past?.length || 0) > (cur.past?.length || 0)) cur.past = h.past;
+    }
+  }
+  return {
+    race,
+    horses: [...byNum.values()].sort((x, y) => x.num - y.num),
+    odds: { wide: { ...a.odds.wide, ...b.odds.wide }, trio: { ...a.odds.trio, ...b.odds.trio } },
+  };
+}
+
+/**
+ * スクリーンショット（複数可）を読み取る。1回に送れる枚数を超える分は分けて読み、結果をまとめる。
+ * @param {File[]} files
+ * @param {Function} sample
+ * @param {(msg:string)=>void} [onProgress]
+ */
+export async function readScreenshots(files, sample, onProgress) {
+  if (!sample) throw new Error('この画面ではAIが使えないため、画像を読み取れません（claude.ai上で開いてください）。');
+  const lim = await sample.limits().catch(() => null);
+  if (!lim?.images) throw new Error('この画面では画像を送れません。文字の貼り付けを使ってください。');
+  const ok = files.filter((f) => lim.images.mediaTypes.includes(f.type) && f.size <= lim.images.maxInputBytes);
+  if (!ok.length) throw new Error('読み取れる画像がありません（画像の形式か大きさを確認してください）。');
+  const per = Math.max(1, lim.images.maxCount);
+  let result = { race: {}, horses: [], odds: { wide: {}, trio: {} } };
+  for (let i = 0; i < ok.length; i += per) {
+    const part = ok.slice(i, i + per);
+    onProgress?.(`画像を読み取り中（${Math.min(i + per, ok.length)}/${ok.length}枚）…`);
+    let o;
+    try {
+      o = await sample.json(imagePrompt(part.length), { images: part, modelTier: 'default' });
+    } catch (e) {
+      const msg = {
+        not_granted: 'AIの利用が許可されていません。',
+        rate_limited: 'AIの利用が混み合っています。少し待ってからもう一度押してください。',
+        image_rejected: '画像を読み込めませんでした（枚数・形式・大きさ）。',
+        images_unavailable: 'この画面では画像を送れません。',
+      }[e?.code];
+      throw new Error(msg || `AIで読み取れませんでした（${e?.code || 'error'}）。`);
+    }
+    result = mergeRead(result, sanitizeRead(o));
+  }
+  return result;
+}

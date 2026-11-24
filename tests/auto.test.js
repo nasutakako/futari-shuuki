@@ -53,3 +53,17 @@ test('AI読み取り結果の検査：不正な値は捨てる', () => {
   assert.deepEqual(r.odds.wide, { '1-2': { min: 3.1, max: 3.8 } });
   assert.deepEqual(r.odds.trio, { '1-2-3': 45.6 });
 });
+
+test('スクショを分けて読んだ結果をまとめる（足りない項目を補い、オッズは合わせる）', async () => {
+  const { mergeRead } = await import('../js/ai-read.js');
+  const a = { race: { venue: '大井', raceNo: 11, name: '' }, horses: [{ num: 1, name: 'ウマA', jockey: '', winOdds: null, past: [] }], odds: { wide: { '1-2': { min: 3, max: 4 } }, trio: {} } };
+  const b = { race: { venue: '', raceNo: '', name: 'テスト賞' }, horses: [{ num: 1, name: 'ウマA', jockey: '騎手A', winOdds: 2.5, past: [{ date: '2026-10-01' }] }, { num: 2, name: 'ウマB', past: [] }], odds: { wide: {}, trio: { '1-2-3': 20 } } };
+  const m = mergeRead(a, b);
+  assert.deepEqual(m.race, { venue: '大井', raceNo: 11, name: 'テスト賞' });
+  assert.equal(m.horses.length, 2);
+  assert.equal(m.horses[0].jockey, '騎手A');
+  assert.equal(m.horses[0].winOdds, 2.5);
+  assert.equal(m.horses[0].past.length, 1);
+  assert.deepEqual(Object.keys(m.odds.wide), ['1-2']);
+  assert.deepEqual(Object.keys(m.odds.trio), ['1-2-3']);
+});

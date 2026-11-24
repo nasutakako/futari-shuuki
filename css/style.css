@@ -280,13 +280,13 @@ textarea { resize: vertical; }
 .sched-box summary { font-size: 13px; }
 .howto { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 6px; font-size: 14px; }
 .howto li { display: flex; gap: 8px; align-items: baseline; }
-.howto span { flex: 0 0 22px; height: 22px; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.howto li > span:first-child { flex: 0 0 22px; height: 22px; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
 .local a.btn { text-decoration: none; }
 .basis { margin: 2px 0 6px; }
 .basis ul { margin: 4px 0; padding-left: 18px; font-size: 12px; color: var(--muted); }
 .local textarea { margin: 10px 0 8px; }
 .local .btn.big { margin-bottom: 6px; }
-.howto li > span:last-child { flex: 1; }
+.howto li > span:last-child { flex: 1; min-width: 0; }
 
 /* かんたん予想 */
 .center { text-align: center; }
@@ -321,3 +321,8 @@ textarea { resize: vertical; }
 .q-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
 .q-actions .btn { padding: 12px 8px; }
 .q-actions .btn.primary { grid-column: 1 / -1; font-size: 16px; }
+.lead { font-size: 16px; font-weight: 700; margin: 4px 0 8px; }
+.shots-guide { background: var(--bg); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
+.local .btn.big { display: block; text-align: center; margin: 8px 0; }
+.pick { border-style: dashed; border-width: 2px; }
+.paste-alt { margin: 8px 0; }
