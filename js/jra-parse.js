@@ -274,3 +274,66 @@ export function parseTrio(html) {
   }
   return out;
 }
+
+// ---------------- レース結果ページ（検証用） ----------------
+function toSec(t) {
+  const m = String(t || '').match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/);
+  return m ? Number(m[1] || 0) * 60 + Number(m[2]) : null;
+}
+
+/** レース結果ページ → 着順・タイム・通過順・上がり・人気・払戻 */
+export function parseResult(html) {
+  const race = parseRaceHeader(html);
+  const baba = cut(html, 'class="cell baba"', '</ul>');
+  const going = text((baba.match(/class="(?:turf|durt|dirt)"[\s\S]*?class="txt">([\s\S]*?)<\/span>/) || [])[1] || '');
+  const tbody = cut(cut(html, 'basic narrow-xy striped', '</table>'), '<tbody', '</tbody>');
+  const horses = [];
+  for (const row of tbody.split(/<tr[\s>]/).slice(1)) {
+    const g = (re) => text((row.match(re) || [])[1] || '');
+    const num = num_(g(/<td class="num">([\s\S]*?)<\/td>/));
+    if (!num) continue;
+    const placeTxt = g(/<td class="place">([\s\S]*?)<\/td>/);
+    const idm = row.match(/accessU\.html\?CNAME=pw01dud\d\d(\d{10})/);
+    horses.push({
+      num,
+      frame: num_((row.match(/alt="枠(\d)/) || [])[1]),
+      name: g(/<td class="horse">([\s\S]*?)<\/td>/),
+      horseId: idm ? idm[1] : null,
+      place: /^\d+$/.test(placeTxt) ? Number(placeTxt) : null,
+      placeText: placeTxt,
+      jockey: g(/<td class="jockey">([\s\S]*?)<\/td>/),
+      timeSec: toSec(g(/<td class="time">([\s\S]*?)<\/td>/)),
+      corners: [...((row.match(/class="corner_list">([\s\S]*?)<\/ul>/) || ['', ''])[1]).matchAll(/<li[^>]*>(\d+)<\/li>/g)].map((m) => Number(m[1])),
+      last3f: num_(g(/<td class="f_time">([\s\S]*?)<\/td>/)),
+      pop: num_(g(/<td class="pop">([\s\S]*?)<\/td>/)),
+    });
+  }
+  // 勝ち馬とのタイム差（1着は2着との差を負の数）
+  const fin = horses.filter((h) => h.place && h.timeSec);
+  const w = fin.find((h) => h.place === 1);
+  const second = fin.filter((h) => h.place > 1).sort((a, b) => a.timeSec - b.timeSec)[0];
+  for (const h of horses) {
+    if (!w || !h.place || !h.timeSec) h.margin = null;
+    else if (h.place === 1) h.margin = second ? -Math.round((second.timeSec - w.timeSec) * 10) / 10 : 0;
+    else h.margin = Math.round((h.timeSec - w.timeSec) * 10) / 10;
+  }
+  const refund = cut(html, 'refund_area', 'caution');
+  const pay = (cls) => {
+    const blk = (refund.match(new RegExp(`<li class="${cls}">([\\s\\S]*?)</li>`)) || [])[1] || '';
+    const out = {};
+    for (const m of blk.matchAll(/class="num">([\d-]+)<\/div>\s*<div class="yen">([\d,]+)/g)) out[m[1].split('-').map(Number).sort((a, b) => a - b).join('-')] = Number(m[2].replace(/,/g, ''));
+    return out;
+  };
+  const odds = findLinks(html).find((l) => l.path === '/JRADB/accessO.html' && /^pw151ou/.test(l.cname));
+  return {
+    race: { ...race, going },
+    field: horses.length,
+    horses,
+    payouts: { wide: pay('wide'), trio: pay('trio'), win: pay('win') },
+    oddsCname: odds?.cname || null,
+  };
+}
+const num_ = (s) => {
+  const v = Number(String(s).replace(/,/g, '').trim());
+  return String(s).trim() !== '' && Number.isFinite(v) ? v : null;
+};
