@@ -96,6 +96,7 @@ function* subsets(arr) {
  * - 総額は予算以内、各買い目は100円以上・100円単位
  * - ワイド1点だけの的中で 払戻 ≥ max(最低払戻, 総額×比率)（保守的オッズ）
  * - 三連複1点の払戻だけで（ワイドを含めず）払戻 ≥ max(最低払戻, 総額×比率)
+ * - ワイドは必ず1点以上入れる（三連複だけの買い方はしない）
  * - 三連複はワイドと同じ馬でなくてよい（候補馬の中から三連複そのものの期待値で選ぶ）。三連複の合計はワイドの合計以下
  */
 export function allocate(bets, dist, { budget, bankroll, settings }) {
@@ -336,7 +337,7 @@ export function buildPlan({ race, analysis, odds, settings }) {
     return plan;
   }
   if (!wideSel.length) {
-    plan.skipReasons.push('期待値・配当の基準を満たすワイドがありません。');
+    plan.skipReasons.push('期待値・配当の基準を満たすワイドがありません。ワイドは必ず入れるルールのため、三連複だけでは買いません。');
     return plan;
   }
 

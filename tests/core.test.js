@@ -232,3 +232,23 @@ test('三連複はワイドの馬を含まなくても、期待値があれば�
   const st = allocate(bets, d, { budget: 1500, bankroll: 30000, settings: mergeSettings() });
   assert.ok(st && st[0] > 0 && st[1] > 0, `stakes=${st}`);
 });
+
+test('ワイドは必ず入れる：期待値のあるワイドがなければ三連複だけでは買わない', async () => {
+  const { allocate } = await import('../js/strategy.js');
+  const d = top3Distribution([1, 2, 3, 4, 5, 6], [0.3, 0.25, 0.15, 0.12, 0.1, 0.08]);
+  const pt = d.find((x) => x.key === '3-4-5').p;
+  const st = allocate([{ type: 'trio', key: '3-4-5', horses: [3, 4, 5], odds: Math.round(3 / pt) }], d, { budget: 1500, bankroll: 30000, settings: mergeSettings() });
+  assert.equal(st, null);
+
+  // 計画全体でも：ワイドのオッズが全部低くて基準未満なら、三連複が高配当でも見送り
+  const hs = sampleHorses();
+  const s = mergeSettings();
+  const a = analyzeRace(hs, s);
+  const { pairs, trios } = requiredCombos(a.horses.map((h) => h.num));
+  const wide = Object.fromEntries(pairs.map((p) => [comboKey(p), { min: '1.1', max: '1.2' }]));
+  const trio = Object.fromEntries(trios.map((t) => [comboKey(t), '999.0']));
+  const plan = buildPlan({ race: { venueType: 'central' }, analysis: a, odds: { wide, trio }, settings: s });
+  assert.equal(plan.status, 'skip');
+  assert.equal(plan.bets.length, 0);
+  assert.ok(plan.skipReasons[0].includes('三連複だけでは買いません'));
+});
