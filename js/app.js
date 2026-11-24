@@ -1,0 +1,916 @@
+// 画面（UI）
+import { analyzeRace, FACTORS, STYLES, frameOf, comboKey, parseOdds } from './model.js';
+import { buildPlan, requiredCombos, selectCandidates } from './strategy.js';
+import { effectiveBudget, mergeSettings, RULE_MAX_BUDGET, VENUE_TYPE_LABEL, structuredCloneSafe } from './settings.js';
+import { loadDB, saveDB, commitNew, commitRevision, exportJSON, importJSON } from './storage.js';
+import { settle, aggregate, latestRevision } from './stats.js';
+
+const root = document.getElementById('app');
+const state = {
+  tab: 'new',
+  step: 1,
+  db: loadDB(),
+  viewId: null,
+  viewRev: null,
+  resultForm: null,
+  settingsForm: null,
+};
+
+// ---------- ユーティリティ ----------
+const esc = (s) =>
+  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const yen = (n) => `${Math.round(n).toLocaleString('ja-JP')}円`;
+const signed = (n) => (n > 0 ? '+' : n < 0 ? '−' : '±') + Math.abs(Math.round(n)).toLocaleString('ja-JP') + '円';
+const pct = (x, d = 1) => (x === null || x === undefined ? '—' : `${(x * 100).toFixed(d)}%`);
+const circ = (n) => {
+  n = Number(n);
+  return n >= 1 && n <= 20 ? String.fromCharCode(0x2460 + n - 1) : `(${n})`;
+};
+const today = () => new Date().toLocaleDateString('sv-SE');
+
+let saveTimer = null;
+function persist(immediate = false) {
+  clearTimeout(saveTimer);
+  const run = () => {
+    if (!saveDB(state.db)) toast('保存に失敗しました（ブラウザの保存領域を確認してください）');
+  };
+  if (immediate) run();
+  else saveTimer = setTimeout(run, 250);
+}
+
+function toast(msg) {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = msg;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 2600);
+}
+
+function getPath(obj, path) {
+  return path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
+}
+function setPath(obj, path, value) {
+  const ks = path.split('.');
+  let o = obj;
+  for (let i = 0; i < ks.length - 1; i++) {
+    if (o[ks[i]] == null || typeof o[ks[i]] !== 'object') o[ks[i]] = {};
+    o = o[ks[i]];
+  }
+  o[ks[ks.length - 1]] = value;
+}
+
+function settings() {
+  return mergeSettings(state.db.settings);
+}
+
+// ---------- 下書き ----------
+function newDraft() {
+  return {
+    race: { date: today(), venueType: 'central', venue: '', raceNo: '', name: '', surface: '芝', distance: '', going: '良', memo: '' },
+    horses: [],
+    odds: { wide: {}, trio: {} },
+    reviseOf: null,
+    revise: { reason: '', newInfo: '' },
+  };
+}
+function draft() {
+  if (!state.db.draft) state.db.draft = newDraft();
+  return state.db.draft;
+}
+function newHorse(num, headcount) {
+  return { num: String(num), frame: headcount ? String(frameOf(num, headcount) ?? '') : '', name: '', jockey: '', winOdds: '', style: '', scratched: false, ratings: {}, memo: '' };
+}
+
+// ---------- 描画 ----------
+function render() {
+  const tabs = [
+    ['new', '予想作成'],
+    ['history', '履歴'],
+    ['stats', '成績'],
+    ['settings', '設定'],
+  ];
+  let body = '';
+  if (state.tab === 'new') body = renderWizard();
+  else if (state.tab === 'history') body = state.viewId ? renderDetail() : renderHistory();
+  else if (state.tab === 'stats') body = renderStats();
+  else body = renderSettings();
+  root.innerHTML = `
+    <header class="topbar"><h1>競馬予想ノート</h1><span class="sub">ワイド＋三連複 期待値戦略</span></header>
+    <main class="main">${body}</main>
+    <nav class="tabbar">${tabs
+      .map(([k, l]) => `<button class="tab ${state.tab === k ? 'on' : ''}" data-action="tab" data-tab="${k}">${l}</button>`)
+      .join('')}</nav>`;
+}
+
+// ===== 予想作成ウィザード =====
+const STEPS = ['レース情報', '出走馬', '馬の評価', '候補・オッズ', '予想'];
+
+function renderWizard() {
+  const d = draft();
+  const hasContent = d.horses.length || d.race.venue || d.race.name;
+  const head = `
+    ${hasContent && !d.reviseOf ? '<div class="row end"><button class="btn sm" data-action="new-draft">新規作成（入力をクリア）</button></div>' : ''}
+    ${d.reviseOf ? `<div class="notice warn">予想の修正中です。修正は新しい版として保存され、元の予想は残ります。安易な変更は避け、新しく確認できた情報がある場合のみ修正してください。<button class="link" data-action="cancel-revise">修正をやめる</button></div>` : ''}
+    <ol class="steps">${STEPS.map(
+      (s, i) => `<li class="${state.step === i + 1 ? 'on' : ''}" data-action="step" data-step="${i + 1}"><span>${i + 1}</span><em class="lbl">${s}</em></li>`
+    ).join('')}</ol>`;
+  const content = [null, renderStep1, renderStep2, renderStep3, renderStep4, renderStep5][state.step]();
+  const nav = `<div class="stepnav">
+      ${state.step > 1 ? `<button class="btn" data-action="step" data-step="${state.step - 1}">← 戻る</button>` : '<span></span>'}
+      ${state.step < 5 ? `<button class="btn primary" data-action="step" data-step="${state.step + 1}">次へ →</button>` : ''}
+    </div>`;
+  return head + content + nav;
+}
+
+function field(label, inner, cls = '') {
+  return `<label class="field ${cls}"><span>${label}</span>${inner}</label>`;
+}
+function input(bind, value, attrs = '') {
+  return `<input data-bind="${bind}" value="${esc(value)}" ${attrs}>`;
+}
+function select(bind, value, options, attrs = '') {
+  return `<select data-bind="${bind}" ${attrs}>${options
+    .map(([v, l]) => `<option value="${esc(v)}" ${String(value ?? '') === String(v) ? 'selected' : ''}>${esc(l)}</option>`)
+    .join('')}</select>`;
+}
+
+function renderStep1() {
+  const r = draft().race;
+  const s = settings();
+  return `<section class="card">
+    <h2>① レース情報</h2>
+    <div class="grid2">
+      ${field('開催日', input('race.date', r.date, 'type="date"'))}
+      ${field('区分', select('race.venueType', r.venueType, [['central', '中央競馬'], ['local', '地方競馬']], 'data-rerender="1"'))}
+      ${field('競馬場', input('race.venue', r.venue, 'placeholder="例: 東京"'))}
+      ${field('レース番号', input('race.raceNo', r.raceNo, 'inputmode="numeric" placeholder="例: 11"'))}
+      ${field('レース名', input('race.name', r.name, 'placeholder="例: ○○ステークス"'), 'full')}
+      ${field('コース', select('race.surface', r.surface, [['芝', '芝'], ['ダート', 'ダート'], ['障害', '障害']]))}
+      ${field('距離(m)', input('race.distance', r.distance, 'inputmode="numeric" placeholder="例: 1600"'))}
+      ${field('馬場状態', select('race.going', r.going, [['良', '良'], ['稍重', '稍重'], ['重', '重'], ['不良', '不良'], ['不明', '不明']]))}
+    </div>
+    ${field('展開・レースのメモ（任意）', `<textarea data-bind="race.memo" rows="3" placeholder="例: 内枠先行有利の馬場。逃げ馬が揃った">${esc(r.memo)}</textarea>`, 'full')}
+    <p class="hint">このレースの予算上限: <b>${yen(effectiveBudget(r.venueType, s))}</b>（${VENUE_TYPE_LABEL[r.venueType]}ルール上限 ${yen(RULE_MAX_BUDGET[r.venueType])}）。予算は使い切りません。</p>
+  </section>`;
+}
+
+function renderStep2() {
+  const d = draft();
+  const rows = d.horses
+    .map(
+      (h, i) => `<div class="horse-row ${h.scratched ? 'scratched' : ''}">
+      <div class="hr-top">
+        ${field('馬番', input(`horses.${i}.num`, h.num, 'inputmode="numeric" class="w-num"'), 'xs')}
+        ${field('枠', input(`horses.${i}.frame`, h.frame, 'inputmode="numeric" class="w-num"'), 'xs')}
+        ${field('馬名', input(`horses.${i}.name`, h.name), 'grow')}
+      </div>
+      <div class="hr-bottom">
+        ${field('騎手', input(`horses.${i}.jockey`, h.jockey), 'grow')}
+        ${field('単勝', input(`horses.${i}.winOdds`, h.winOdds, 'inputmode="decimal" class="w-odds" placeholder="倍"'), 'sm')}
+        ${field('脚質', select(`horses.${i}.style`, h.style, [['', '不明'], ...STYLES.map((x) => [x, x])]), 'sm')}
+        <label class="chk"><input type="checkbox" data-bind="horses.${i}.scratched" ${h.scratched ? 'checked' : ''}>取消</label>
+        <button class="icon" data-action="del-horse" data-idx="${i}" aria-label="削除">✕</button>
+      </div>
+    </div>`
+    )
+    .join('');
+  return `<section class="card">
+    <h2>② 出走馬とオッズ</h2>
+    <p class="hint">単勝オッズは確率計算の基礎になるため全頭必須です。分からない項目は空欄のままにしてください（推測で埋めません）。</p>
+    <div class="row gap">
+      <input id="bulk-n" inputmode="numeric" placeholder="頭数" class="w-num">
+      <button class="btn" data-action="make-rows">頭数分の行を作成</button>
+      <button class="btn" data-action="add-horse">＋1頭</button>
+      <button class="btn" data-action="auto-frame">枠を自動計算</button>
+    </div>
+    <details class="paste"><summary>まとめて貼り付け</summary>
+      <p class="hint">1行1頭：「馬番 馬名 騎手 単勝オッズ」（スペース・タブ・カンマ区切り）</p>
+      <textarea id="paste-area" rows="5" placeholder="1 サンプルホース 騎手A 3.4&#10;2 テストラン 騎手B 12.5"></textarea>
+      <button class="btn" data-action="paste">取り込む</button>
+    </details>
+    <div class="horses">${rows || '<p class="empty">出走馬を追加してください。</p>'}</div>
+  </section>`;
+}
+
+const RATING_OPTS = [
+  ['', '不明'],
+  ['5', '5 非常に良い'],
+  ['4', '4 良い'],
+  ['3', '3 普通'],
+  ['2', '2 やや劣る'],
+  ['1', '1 劣る'],
+];
+
+function scoreBadge(e) {
+  if (e.score === null) return '<span class="badge gray">評価なし</span>';
+  return `<span class="badge">総合 ${e.score.toFixed(2)}</span><span class="badge ${e.coverage < settings().minCoverage ? 'red' : 'gray'}">網羅率 ${Math.round(e.coverage * 100)}%</span>`;
+}
+
+function renderStep3() {
+  const d = draft();
+  const a = analyzeRace(d.horses, settings());
+  const pace = a.pace;
+  const byNum = new Map((a.horses || []).map((h) => [h.num, h]));
+  const cards = d.horses
+    .map((h, i) => {
+      if (h.scratched) return '';
+      const row = byNum.get(Number(h.num));
+      const autoPace = row?.factors.find((f) => f.key === 'pace' && f.auto)?.value;
+      const sel = FACTORS.map((f) => {
+        const opts = f.key === 'pace' && autoPace ? [['', `自動 ${autoPace}（脚質×展開）`], ...RATING_OPTS.slice(1)] : RATING_OPTS;
+        return field(f.label, select(`horses.${i}.ratings.${f.key}`, h.ratings?.[f.key] ?? '', opts, `data-live="score" data-idx="${i}"`), 'sm');
+      }).join('');
+      return `<div class="eval-card">
+        <div class="eval-head"><b>${circ(h.num)} ${esc(h.name || '(馬名未入力)')}</b>
+          <span class="muted">${esc(h.jockey)} ${h.style ? '・' + esc(h.style) : ''} ${row ? `・${row.popularity}番人気 ${row.winOdds}倍` : ''}</span></div>
+        <div class="eval-score" id="score-${i}">${row ? scoreBadge(row) : ''}</div>
+        <div class="grid-eval">${sel}</div>
+        ${field('根拠メモ', `<textarea data-bind="horses.${i}.memo" rows="2" placeholder="評価の根拠（近走内容・適性など）">${esc(h.memo)}</textarea>`, 'full')}
+      </div>`;
+    })
+    .join('');
+  return `<section class="card">
+    <h2>③ 馬の評価</h2>
+    <p class="hint">各項目を1〜5で評価（3が平均）。確認できない項目は「不明」のままにしてください。網羅率が${Math.round(settings().minCoverage * 100)}%未満の馬は根拠不足として候補から外れます。</p>
+    <div class="notice">${esc(pace.text)}</div>
+    ${a.ok ? '' : `<div class="notice warn">${a.errors.map(esc).join('<br>')}</div>`}
+    ${cards || '<p class="empty">先に出走馬を入力してください。</p>'}
+  </section>`;
+}
+
+function analysisTable(horses) {
+  return `<div class="tablewrap"><table class="tbl">
+    <thead><tr><th>馬</th><th>人気</th><th>単勝</th><th>評価</th><th>市場<br>複勝率</th><th>推定<br>複勝率</th><th>差</th></tr></thead>
+    <tbody>${horses
+      .map(
+        (h) => `<tr>
+        <td class="nm">${circ(h.num)} ${esc(h.name)}</td><td>${h.popularity}</td><td>${h.winOdds}</td>
+        <td>${h.score === null ? '—' : h.score.toFixed(1)}<small> ${Math.round(h.coverage * 100)}%</small></td>
+        <td>${pct(h.marketTop3, 0)}</td><td><b>${pct(h.modelTop3, 0)}</b></td>
+        <td class="${(h.valueRatio ?? 1) >= 1.1 ? 'up' : (h.valueRatio ?? 1) <= 0.9 ? 'down' : ''}">${h.valueRatio ? '×' + h.valueRatio.toFixed(2) : '—'}</td>
+      </tr>`
+      )
+      .join('')}</tbody></table></div>`;
+}
+
+function renderStep4() {
+  const d = draft();
+  const s = settings();
+  const a = analyzeRace(d.horses, s);
+  if (!a.ok) return `<section class="card"><h2>④ 候補・オッズ</h2><div class="notice warn">${a.errors.map(esc).join('<br>')}</div></section>`;
+  const { candidates, excluded } = selectCandidates(a, s);
+  const { pairs, trios } = requiredCombos(candidates.map((c) => c.num));
+  const name = (n) => esc(a.horses.find((h) => h.num === n)?.name || '');
+  const cand = candidates
+    .map((c) => `<li><span class="role role-${c.role}">${c.role}</span>${circ(c.num)} ${esc(c.name)} <span class="muted">推定複勝率 ${pct(c.modelTop3, 0)}（市場 ${pct(c.marketTop3, 0)}）</span></li>`)
+    .join('');
+  const pairInputs = pairs
+    .map((p) => {
+      const k = comboKey(p);
+      const o = d.odds.wide[k] || {};
+      return `<div class="odds-row"><span class="combo">${circ(p[0])}-${circ(p[1])}<small>${name(p[0])} / ${name(p[1])}</small></span>
+        ${input(`odds.wide.${k}.min`, o.min ?? '', 'inputmode="decimal" placeholder="下限" class="w-odds"')}<span>〜</span>
+        ${input(`odds.wide.${k}.max`, o.max ?? '', 'inputmode="decimal" placeholder="上限" class="w-odds"')}</div>`;
+    })
+    .join('');
+  const trioInputs = trios
+    .map((t) => {
+      const k = comboKey(t);
+      return `<div class="odds-row"><span class="combo">${t.map(circ).join('-')}</span>
+        ${input(`odds.trio.${k}`, d.odds.trio[k] ?? '', 'inputmode="decimal" placeholder="倍" class="w-odds"')}</div>`;
+    })
+    .join('');
+  return `<section class="card">
+    <h2>④ 候補選定とオッズ入力</h2>
+    <div class="notice">${esc(a.pace.text)}</div>
+    <h3>全馬の評価（推定複勝率 = 市場オッズ × あなたの評価）</h3>
+    ${analysisTable(a.horses)}
+    <h3>候補馬（${candidates.length}頭）</h3>
+    ${candidates.length ? `<ul class="cand">${cand}</ul>` : '<p class="empty">基準を満たす候補馬がいません。この場合は見送りになります。</p>'}
+    ${excluded.length ? `<details><summary>候補外の馬（${excluded.length}頭）と理由</summary><ul class="small">${excluded.map((h) => `<li>${circ(h.num)} ${esc(h.name)}（${h.popularity}番人気）: ${esc(h.reason)}</li>`).join('')}</ul></details>` : ''}
+  </section>
+  ${
+    candidates.length >= 2
+      ? `<section class="card">
+    <h3>ワイドのオッズ（${pairs.length}通り）</h3>
+    <p class="hint">幅表示はそのまま下限・上限を入力。1つだけ表示なら下限のみでOK。計算は下限（保守的）を基準にします。未入力の組み合わせは購入対象外になります。</p>
+    ${pairInputs}
+    <h3>三連複のオッズ（${trios.length}通り）</h3>
+    ${trioInputs || '<p class="empty">候補が3頭未満のため三連複はありません。</p>'}
+  </section>`
+      : ''
+  }`;
+}
+
+function computeDraftPlan() {
+  const d = draft();
+  const s = settings();
+  const a = analyzeRace(d.horses, s);
+  const plan = buildPlan({ race: d.race, analysis: a, odds: d.odds, settings: s });
+  const snapshot = {
+    race: structuredCloneSafe(d.race),
+    horses: structuredCloneSafe(d.horses),
+    odds: structuredCloneSafe(d.odds),
+    settings: s,
+    analysis: a.ok ? { pace: a.pace, horses: a.horses, headcount: a.headcount } : { pace: a.pace, horses: [], errors: a.errors },
+    plan,
+    appVersion: 1,
+  };
+  return snapshot;
+}
+
+function renderStep5() {
+  const d = draft();
+  let snap;
+  try {
+    snap = computeDraftPlan();
+  } catch (e) {
+    return `<section class="card"><div class="notice warn">${esc(e.message)}</div></section>`;
+  }
+  const canSave = snap.plan.status !== 'incomplete';
+  let revise = '';
+  if (d.reviseOf) {
+    const rec = state.db.races.find((r) => r.id === d.reviseOf);
+    const prev = rec ? latestRevision(rec).snapshot.plan : null;
+    revise = `<section class="card">
+      <h3>修正の記録（必須）</h3>
+      ${prev ? `<p class="small">前回（第${rec.revisions.length}版）: ${prev.status === 'bet' ? prev.bets.map((b) => `${b.type === 'wide' ? 'ワイド' : '三連複'}${b.key} ${yen(b.stake)}`).join(' / ') + ` 計${yen(prev.total)}` : '見送り'}</p>` : ''}
+      ${field('新たに確認できた情報', `<textarea data-bind="revise.newInfo" rows="2" placeholder="例: 馬場が稍重に変化／○番が取消">${esc(d.revise.newInfo)}</textarea>`, 'full')}
+      ${field('変更理由', `<textarea data-bind="revise.reason" rows="2" placeholder="上記の情報により評価がどう変わったか">${esc(d.revise.reason)}</textarea>`, 'full')}
+    </section>`;
+  }
+  return `${renderPrediction(snap)}
+    ${revise}
+    <div class="savebar">
+      ${canSave ? `<button class="btn primary big" data-action="commit">${d.reviseOf ? '修正版として保存' : 'この予想を確定して保存'}</button>
+      <p class="hint">確定した予想（買い目・金額・オッズ）は後から書き換えできません。</p>` : `<div class="notice warn">入力が不足しているため保存できません。</div>`}
+    </div>`;
+}
+
+// ===== 予想表示（下書き・履歴共通） =====
+function renderPrediction(snap, opts = {}) {
+  const { race, plan, analysis } = snap;
+  const names = new Map((analysis.horses || []).map((h) => [h.num, h.name]));
+  const hn = (n) => `${circ(n)}${esc(names.get(Number(n)) || '')}`;
+  const isBet = plan.status === 'bet';
+  const statusBadge = isBet ? '<span class="badge green">購入</span>' : plan.status === 'incomplete' ? '<span class="badge red">入力不足</span>' : '<span class="badge gray">見送り</span>';
+
+  // 1. レース情報
+  const s1 = `<section class="card pred"><h2>1. レース情報 ${statusBadge}</h2>
+    <p class="race-title">${esc(race.date)} ${VENUE_TYPE_LABEL[race.venueType]}・${esc(race.venue || '競馬場未入力')} ${esc(race.raceNo ? race.raceNo + 'R' : '')}</p>
+    <p><b>${esc(race.name || '(レース名未入力)')}</b></p>
+    <p class="muted">${esc(race.surface)}${esc(race.distance ? race.distance + 'm' : '（距離未入力）')}・馬場 ${esc(race.going)}・${analysis.headcount ?? '—'}頭立て・予算上限 ${yen(plan.budget)}</p>
+    ${opts.meta || ''}</section>`;
+
+  // 2. 展開予想
+  const s2 = `<section class="card pred"><h2>2. 展開予想</h2><p>${esc(analysis.pace?.text || '')}</p>${race.memo ? `<p class="memo">メモ: ${esc(race.memo)}</p>` : ''}</section>`;
+
+  // 3. 注目馬
+  const candHtml = (plan.candidates || [])
+    .map((c) => {
+      const good = c.factors.filter((f) => f.value !== null && f.value >= 4).map((f) => f.label + (f.auto ? '(自動)' : ''));
+      const bad = c.factors.filter((f) => f.value !== null && f.value <= 2).map((f) => f.label + (f.auto ? '(自動)' : ''));
+      const unk = c.factors.filter((f) => f.value === null).map((f) => f.label);
+      let gap = '';
+      if (c.valueRatio >= 1.1) gap = `${c.popularity}番人気だが、推定複勝率は市場評価の${c.valueRatio.toFixed(2)}倍。実力に対して人気が低いと判断。`;
+      else if (c.valueRatio <= 0.9) gap = `人気ほどの信頼度はない（市場評価の${c.valueRatio.toFixed(2)}倍）が、3着以内率は基準を満たす。`;
+      else gap = '人気と評価がおおむね一致。';
+      return `<div class="horse-pick">
+        <div><span class="role role-${c.role}">${c.role}</span><b>${hn(c.num)}</b> <span class="muted">${esc(c.jockey)} ${c.popularity}番人気 ${c.winOdds}倍</span></div>
+        <div class="small">推定複勝率 <b>${pct(c.modelTop3)}</b>（市場 ${pct(c.marketTop3)}）・総合評価 ${c.score === null ? '—' : c.score.toFixed(2)}</div>
+        <div class="small">${good.length ? `強み: ${good.join('、')}　` : ''}${bad.length ? `不安: ${bad.join('、')}　` : ''}${unk.length ? `<span class="muted">不明: ${unk.join('、')}</span>` : ''}</div>
+        <div class="small">${esc(gap)}</div>
+        ${c.memo ? `<div class="memo small">根拠: ${esc(c.memo)}</div>` : ''}
+      </div>`;
+    })
+    .join('');
+  const popularOut = (plan.excluded || []).filter((h) => h.popularity <= 3);
+  const s3 = `<section class="card pred"><h2>3. 注目馬と選定理由</h2>
+    ${candHtml || '<p class="empty">候補馬なし</p>'}
+    ${popularOut.length ? `<p class="small"><b>人気でも候補外:</b> ${popularOut.map((h) => `${hn(h.num)}（${h.popularity}番人気）${esc(h.reason)}`).join('／')}</p>` : ''}
+    ${(plan.excluded || []).length ? `<details><summary>候補外の全馬</summary><ul class="small">${plan.excluded.map((h) => `<li>${hn(h.num)}: ${esc(h.reason)}</li>`).join('')}</ul></details>` : ''}
+  </section>`;
+
+  // 4. ワイド
+  const wides = plan.bets.filter((b) => b.type === 'wide');
+  const trios = plan.bets.filter((b) => b.type === 'trio');
+  const evalList = (arr, isWide) =>
+    arr.length
+      ? `<details><summary>検討した全組み合わせ（${arr.length}）</summary><ul class="small">${arr
+          .map(
+            (e) =>
+              `<li>${e.horses.map(circ).join('-')} ${isWide ? (e.oddsMin ? `${e.oddsMin}${e.oddsMax !== e.oddsMin ? '〜' + e.oddsMax : ''}倍` : '') : e.odds ? e.odds + '倍' : ''} 的中率${pct(e.prob)}${e.ev !== undefined ? ` 期待値${e.ev.toFixed(2)}` : ''} → ${e.status === 'ok' ? '<b>採用</b>' : esc(e.reason)}</li>`
+          )
+          .join('')}</ul></details>`
+      : '';
+  const s4 = `<section class="card pred"><h2>4. ワイドの買い目</h2>
+    ${
+      wides.length
+        ? `<div class="tablewrap"><table class="tbl"><thead><tr><th>組み合わせ</th><th>オッズ</th><th>推定的中率</th><th>期待値</th><th>金額</th></tr></thead><tbody>
+      ${wides.map((b) => `<tr><td class="nm">${hn(b.horses[0])}<br>${hn(b.horses[1])}</td><td>${b.oddsMin}${b.oddsMax !== b.oddsMin ? `〜${b.oddsMax}` : ''}倍</td><td>${pct(b.prob)}</td><td>${b.ev.toFixed(2)}</td><td class="amt">${yen(b.stake)}</td></tr>`).join('')}
+      </tbody></table></div>`
+        : '<p class="empty">購入なし</p>'
+    }
+    ${evalList(plan.wideEval || [], true)}
+  </section>`;
+
+  // 5. 三連複
+  const s5 = `<section class="card pred"><h2>5. 三連複の買い目</h2>
+    ${
+      trios.length
+        ? `<div class="tablewrap"><table class="tbl"><thead><tr><th>組み合わせ</th><th>オッズ</th><th>推定的中率</th><th>期待値</th><th>金額</th></tr></thead><tbody>
+      ${trios.map((b) => `<tr><td class="nm">${b.horses.map(hn).join('<br>')}</td><td>${b.odds}倍</td><td>${pct(b.prob)}</td><td>${b.ev.toFixed(2)}</td><td class="amt">${yen(b.stake)}</td></tr>`).join('')}
+      </tbody></table></div>`
+        : '<p class="empty">購入なし</p>'
+    }
+    ${evalList(plan.trioEval || [], false)}
+  </section>`;
+
+  // 6. 総額
+  const s6 = `<section class="card pred"><h2>6. 総購入金額</h2>
+    <p class="total">${yen(plan.total)} <small>/ 上限 ${yen(plan.budget)}</small></p>
+    ${isBet ? `<p class="small">ワイド ${wides.length}点 ${yen(wides.reduce((a, b) => a + b.stake, 0))}・三連複 ${trios.length}点 ${yen(trios.reduce((a, b) => a + b.stake, 0))}</p>` : ''}
+  </section>`;
+
+  // 7. シミュレーション
+  let s7 = `<section class="card pred"><h2>7. 的中パターン別の収支</h2>`;
+  if (isBet && plan.simulation) {
+    const sim = plan.simulation;
+    const range = (a, b) => (a === b ? yen(a) : `${yen(a)}〜${yen(b)}`);
+    const srange = (a, b) => (a === b ? signed(a) : `${signed(a)}〜${signed(b)}`);
+    s7 += `<div class="tablewrap"><table class="tbl sim"><thead><tr><th>パターン</th><th>推定確率</th><th>払戻</th><th>収支</th></tr></thead><tbody>
+      ${sim.patterns
+        .map(
+          (p) => `<tr class="k-${p.kind}"><td>${esc(p.label)}</td><td>${pct(p.p)}</td><td>${range(p.returnMin, p.returnMax)}</td><td class="${p.profitMin >= 0 ? 'up' : 'down'}">${srange(p.profitMin, p.profitMax)}</td></tr>`
+        )
+        .join('')}
+      </tbody></table></div>
+      <h3>買い目ごとの単独払戻（その1点だけ当たった場合）</h3>
+      <ul class="small">${sim.perBet
+        .map(
+          (p) =>
+            `<li>${p.type === 'wide' ? 'ワイド' : '三連複'}${p.key}: 払戻 ${range(p.returnMin, p.returnMax)} → 収支 <span class="${p.profitMin >= 0 ? 'up' : 'down'}">${srange(p.profitMin, p.profitMax)}</span>${p.type === 'wide' ? (p.recoversTotal ? ' ✓総額回収' : ' ✗総額未回収') : ''}</li>`
+        )
+        .join('')}</ul>
+      <p class="small">すべて外れた場合の損失: <b class="down">${signed(sim.missLoss)}</b>／推定回収率 ${pct(sim.expectedRateMin, 0)}${sim.expectedRateMax !== sim.expectedRateMin ? `（上限オッズ時 ${pct(sim.expectedRateMax, 0)}）` : ''}／何らかの的中確率 ${pct(sim.hitProb)}</p>
+      <p class="hint">払戻は100円あたりオッズ×金額で計算。ワイドは下限オッズ（保守的）〜上限オッズの幅で表示。確率は入力した評価に基づく推定値です。</p>`;
+  } else s7 += '<p class="empty">購入なしのため収支は発生しません。</p>';
+  s7 += '</section>';
+
+  // 8. 戦略理由
+  const s8 = `<section class="card pred"><h2>8. 今回の戦略を選んだ理由</h2>
+    ${plan.reasons.length ? `<ul>${plan.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : '<p class="muted">—</p>'}
+    ${plan.warnings.length ? `<div class="notice warn">${plan.warnings.map(esc).join('<br>')}</div>` : ''}
+  </section>`;
+
+  // 9. 見送り
+  const s9 = `<section class="card pred ${isBet ? '' : 'skip'}"><h2>9. 見送り判定</h2>
+    ${isBet ? '<p>購入条件を満たしたため見送りではありません。</p>' : `<p class="skip-title">${plan.status === 'incomplete' ? '入力不足のため判定できません' : 'このレースは見送り'}</p><ul>${plan.skipReasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>`}
+  </section>`;
+
+  return s1 + s2 + s3 + s4 + s5 + s6 + s7 + s8 + s9;
+}
+
+// ===== 履歴 =====
+function recordSummary(rec) {
+  const snap = latestRevision(rec).snapshot;
+  const plan = snap.plan;
+  let res = '<span class="badge gray">結果未入力</span>';
+  let money = '';
+  if (rec.result && plan.status === 'bet') {
+    const st = settle(plan, rec.result);
+    res = st.hit ? `<span class="badge green">的中${st.trioHit ? '(三連複)' : ''}</span>` : '<span class="badge red">不的中</span>';
+    money = `<span class="${st.ret - st.stake >= 0 ? 'up' : 'down'}">${signed(st.ret - st.stake)}</span>`;
+  } else if (plan.status !== 'bet') {
+    res = '<span class="badge gray">見送り</span>';
+  }
+  return { snap, plan, res, money };
+}
+
+function renderHistory() {
+  const races = state.db.races;
+  if (!races.length) return '<section class="card"><p class="empty">保存された予想はまだありません。</p></section>';
+  return `<section class="card"><h2>予想履歴（${races.length}件）</h2><ul class="hist">${races
+    .map((rec) => {
+      const { snap, plan, res, money } = recordSummary(rec);
+      const r = snap.race;
+      return `<li data-action="open" data-id="${rec.id}">
+        <div><b>${esc(r.date)} ${esc(r.venue)}${esc(r.raceNo ? r.raceNo + 'R' : '')}</b> <span class="muted">${VENUE_TYPE_LABEL[r.venueType]}</span>${rec.revisions.length > 1 ? ` <span class="badge gray">第${rec.revisions.length}版</span>` : ''}</div>
+        <div class="small">${esc(r.name)}</div>
+        <div class="small">${plan.status === 'bet' ? `購入 ${yen(plan.total)}` : '購入なし'} ${res} ${money}</div>
+      </li>`;
+    })
+    .join('')}</ul></section>`;
+}
+
+function renderDetail() {
+  const rec = state.db.races.find((r) => r.id === state.viewId);
+  if (!rec) {
+    state.viewId = null;
+    return renderHistory();
+  }
+  const revNo = state.viewRev ?? rec.revisions.length;
+  const rev = rec.revisions[revNo - 1];
+  const snap = rev.snapshot;
+  const isLatest = revNo === rec.revisions.length;
+  const revTabs =
+    rec.revisions.length > 1
+      ? `<div class="row gap">${rec.revisions.map((rv) => `<button class="btn sm ${rv.no === revNo ? 'primary' : ''}" data-action="rev" data-no="${rv.no}">第${rv.no}版</button>`).join('')}</div>`
+      : '';
+  const meta = `<p class="small muted">確定日時: ${new Date(rev.createdAt).toLocaleString('ja-JP')}（第${rev.no}版${isLatest ? '・最新' : '・旧版'}）</p>
+    ${rev.reason ? `<div class="notice small"><b>新たに確認できた情報:</b> ${esc(rev.newInfo)}<br><b>変更理由:</b> ${esc(rev.reason)}</div>` : ''}`;
+  return `<div class="row gap"><button class="btn" data-action="back">← 履歴一覧</button></div>
+    ${revTabs}
+    ${!isLatest ? '<div class="notice warn">旧版を表示中です。成績集計には最新版が使われます。</div>' : ''}
+    ${renderPrediction(snap, { meta })}
+    ${renderResultSection(rec)}
+    <section class="card">
+      ${!rec.result ? '<button class="btn" data-action="revise">予想を修正（理由の記録が必要）</button>' : '<p class="hint">結果入力済みのため予想は修正できません。</p>'}
+      <button class="btn danger" data-action="delete">この記録を削除</button>
+    </section>`;
+}
+
+function renderResultSection(rec) {
+  const snap = latestRevision(rec).snapshot;
+  const plan = snap.plan;
+  const nums = (snap.analysis.horses || []).map((h) => h.num);
+  if (rec.result && !state.resultForm) {
+    const r = rec.result;
+    const st = settle(plan, r);
+    return `<section class="card"><h2>レース結果</h2>
+      <p>1着 ${circ(r.top3[0])}・2着 ${circ(r.top3[1])}・3着 ${circ(r.top3[2])}</p>
+      <p class="small">ワイド払戻: ${Object.entries(r.widePayouts || {}).map(([k, v]) => `${k}=${v ? yen(v) : '未入力'}`).join(' / ')}　三連複: ${r.trioPayout ? yen(r.trioPayout) : '未入力'}</p>
+      ${
+        plan.status === 'bet'
+          ? `<ul class="small">${st.details.map((d) => `<li>${d.type === 'wide' ? 'ワイド' : '三連複'}${d.key} ${yen(d.stake)} → ${d.hit ? `<b class="up">的中 ${yen(d.ret)}</b>` : '不的中'}</li>`).join('')}</ul>
+      <p>購入 ${yen(st.stake)} → 払戻 ${yen(st.ret)}（<b class="${st.ret - st.stake >= 0 ? 'up' : 'down'}">${signed(st.ret - st.stake)}</b>）</p>
+      ${st.missingPayouts.length ? `<div class="notice warn">的中した ${st.missingPayouts.join('、')} の払戻金が未入力です。正確な集計のため入力してください。</div>` : ''}`
+          : '<p class="small">見送りのため収支なし（結果は記録として保存）。</p>'
+      }
+      <button class="btn sm" data-action="edit-result">結果の入力を訂正</button>
+    </section>`;
+  }
+  const f = state.resultForm || { top3: ['', '', ''], widePayouts: {}, trioPayout: '' };
+  state.resultForm = f;
+  const opts = [['', '—'], ...nums.map((n) => [String(n), `${n}番`])];
+  const t = f.top3.map(Number).filter((x) => x > 0);
+  const ready = t.length === 3 && new Set(t).size === 3;
+  const pairs = ready ? [comboKey([t[0], t[1]]), comboKey([t[0], t[2]]), comboKey([t[1], t[2]])] : [];
+  return `<section class="card"><h2>レース結果の入力</h2>
+    <div class="grid3">
+      ${[0, 1, 2].map((i) => field(`${i + 1}着`, select(`top3.${i}`, f.top3[i], opts, 'data-rform="1" data-rerender="1"'))).join('')}
+    </div>
+    ${
+      ready
+        ? `<h3>払戻金（100円あたり）</h3>
+      ${pairs.map((k) => field(`ワイド ${k}`, `<input data-bind="widePayouts.${k}" data-rform="1" inputmode="numeric" value="${esc(f.widePayouts[k] ?? '')}" placeholder="円">`)).join('')}
+      ${field(`三連複 ${comboKey(t)}`, `<input data-bind="trioPayout" data-rform="1" inputmode="numeric" value="${esc(f.trioPayout ?? '')}" placeholder="円">`)}
+      <button class="btn primary" data-action="save-result">結果を保存</button>`
+        : '<p class="hint">1〜3着の馬番を選ぶと払戻金の入力欄が表示されます。</p>'
+    }
+    ${rec.result ? '<button class="btn sm" data-action="cancel-result">訂正をやめる</button>' : ''}
+  </section>`;
+}
+
+// ===== 成績 =====
+function renderStats() {
+  const ag = aggregate(state.db.races);
+  const block = (title, a) => `<div class="statblock"><h3>${title}</h3>
+    <div class="kpis">
+      <div><span>回収率</span><b class="${(a.returnRate ?? 0) >= 1 ? 'up' : 'down'}">${pct(a.returnRate, 1)}</b></div>
+      <div><span>的中率</span><b>${pct(a.hitRate, 1)}</b></div>
+      <div><span>収支</span><b class="${a.profit >= 0 ? 'up' : 'down'}">${signed(a.profit)}</b></div>
+    </div>
+    <table class="tbl small"><tbody>
+      <tr><th>予想数</th><td>${a.races}（購入${a.betRaces}・見送り${a.skipRaces}）</td></tr>
+      <tr><th>精算済み</th><td>${a.settled}レース（結果待ち${a.pending}）</td></tr>
+      <tr><th>購入/払戻</th><td>${yen(a.stake)} / ${yen(a.ret)}</td></tr>
+      <tr><th>ワイド</th><td>${a.wideHits}/${a.wideBets}点的中（${pct(a.wideHitRate, 1)}）回収率 ${pct(a.wideReturnRate, 1)}</td></tr>
+      <tr><th>三連複</th><td>${a.trioHits}/${a.trioBets}点的中（${pct(a.trioHitRate, 1)}）回収率 ${pct(a.trioReturnRate, 1)}</td></tr>
+    </tbody></table></div>`;
+  return `<section class="card"><h2>成績集計</h2>
+    <p class="hint">的中率＝結果入力済みの購入レースのうち1点以上的中した割合。各予想の最新版で集計します。</p>
+    ${block('全体', ag.all)}${block('中央競馬', ag.central)}${block('地方競馬', ag.local)}
+  </section>`;
+}
+
+// ===== 設定 =====
+const SETTING_FIELDS = [
+  ['budget.central', '中央の1レース予算(円)', `上限${RULE_MAX_BUDGET.central}円・100円単位`],
+  ['budget.local', '地方の1レース予算(円)', `上限${RULE_MAX_BUDGET.local}円・100円単位`],
+  ['beta', '評価の反映度', '0で市場オッズのみ。0.4で評価1点差あたり勝率約1.5倍'],
+  ['bankrollMultiple', '想定資金（予算の何倍）', '配分計算（Kelly基準）用。大きいほど積極的'],
+  ['minCoverage', '候補に必要な評価網羅率', '0〜1。未入力が多い馬を除外'],
+  ['minTop3Prob', '候補に必要な推定複勝率', '0〜1'],
+  ['maxCandidates', '候補馬の最大数', ''],
+  ['minEvWide', 'ワイドの最低期待値', '保守的オッズ基準'],
+  ['minEvTrio', '三連複の最低期待値', ''],
+  ['minWideOdds', 'ワイドの最低オッズ(倍)', '低配当の除外'],
+  ['minTrioOdds', '三連複の最低オッズ(倍)', ''],
+  ['maxWide', 'ワイドの最大点数', ''],
+  ['maxTrio', '三連複の最大点数', ''],
+];
+
+function renderSettings() {
+  if (!state.settingsForm) state.settingsForm = structuredCloneSafe(settings());
+  const f = state.settingsForm;
+  return `<section class="card"><h2>設定</h2>
+    ${SETTING_FIELDS.map(([k, l, h]) => field(`${l}${h ? `<small>${h}</small>` : ''}`, `<input data-sbind="${k}" inputmode="decimal" value="${esc(getPath(f, k))}">`)).join('')}
+    <h3>評価項目の重み</h3>
+    <div class="grid2">${FACTORS.map((x) => field(x.label, `<input data-sbind="weights.${x.key}" inputmode="decimal" value="${esc(f.weights[x.key])}">`)).join('')}</div>
+    <div class="row gap"><button class="btn primary" data-action="save-settings">設定を保存</button><button class="btn" data-action="reset-settings">初期値に戻す</button></div>
+    <p class="hint">設定の変更は今後の予想にのみ影響します。保存済みの予想は確定時の設定で記録されています。</p>
+  </section>
+  <section class="card"><h2>データ管理</h2>
+    <p class="hint">データはこのブラウザ内に保存されています。機種変更やブラウザのデータ削除に備えて定期的にバックアップしてください。</p>
+    <div class="row gap">
+      <button class="btn" data-action="export">バックアップを書き出し(JSON)</button>
+      <label class="btn">バックアップを読み込み<input type="file" id="import-file" accept="application/json,.json" hidden></label>
+    </div>
+    <button class="btn danger" data-action="wipe">全データを削除</button>
+  </section>`;
+}
+
+// ---------- イベント ----------
+const actions = {
+  tab(el) {
+    state.tab = el.dataset.tab;
+    if (state.tab === 'history') state.viewId = null;
+    if (state.tab === 'settings') state.settingsForm = null;
+    render();
+    window.scrollTo(0, 0);
+  },
+  step(el) {
+    state.step = Number(el.dataset.step);
+    render();
+    window.scrollTo(0, 0);
+  },
+  'add-horse'() {
+    const d = draft();
+    const max = Math.max(0, ...d.horses.map((h) => Number(h.num) || 0));
+    d.horses.push(newHorse(max + 1));
+    persist();
+    render();
+  },
+  'make-rows'() {
+    const n = Number(document.getElementById('bulk-n').value);
+    if (!(n >= 3 && n <= 18)) return toast('頭数は3〜18で入力してください');
+    const d = draft();
+    if (d.horses.length && !confirm('入力済みの出走馬を置き換えます。よろしいですか？')) return;
+    d.horses = Array.from({ length: n }, (_, i) => newHorse(i + 1, n));
+    persist();
+    render();
+  },
+  'auto-frame'() {
+    const d = draft();
+    const n = Math.max(0, ...d.horses.map((h) => Number(h.num) || 0));
+    d.horses.forEach((h) => (h.frame = String(frameOf(h.num, n) ?? '')));
+    persist();
+    render();
+  },
+  'del-horse'(el) {
+    const d = draft();
+    const h = d.horses[Number(el.dataset.idx)];
+    if (!confirm(`${h.num}番 ${h.name || ''} を削除しますか？（出走取消は「取消」にチェック）`)) return;
+    d.horses.splice(Number(el.dataset.idx), 1);
+    persist();
+    render();
+  },
+  paste() {
+    const text = document.getElementById('paste-area').value;
+    const d = draft();
+    let added = 0;
+    for (const line of text.split(/\r?\n/)) {
+      const parts = line.trim().split(/[\s,，\t]+/).filter(Boolean);
+      if (parts.length < 2 || !/^\d+$/.test(parts[0])) continue;
+      const num = parts[0];
+      let h = d.horses.find((x) => String(x.num) === num);
+      if (!h) {
+        h = newHorse(num);
+        d.horses.push(h);
+      }
+      h.name = parts[1] || h.name;
+      if (parts[2]) h.jockey = parts[2];
+      if (parts[3] && parseOdds(parts[3]) !== null) h.winOdds = parts[3];
+      added++;
+    }
+    d.horses.sort((a, b) => Number(a.num) - Number(b.num));
+    const n = Math.max(0, ...d.horses.map((h) => Number(h.num) || 0));
+    d.horses.forEach((h) => {
+      if (!h.frame) h.frame = String(frameOf(h.num, n) ?? '');
+    });
+    persist();
+    render();
+    toast(`${added}頭を取り込みました`);
+  },
+  commit() {
+    const d = draft();
+    const snap = computeDraftPlan();
+    if (snap.plan.status === 'incomplete') return toast('入力不足のため保存できません');
+    try {
+      let rec;
+      if (d.reviseOf) {
+        if (!d.revise.reason.trim() || !d.revise.newInfo.trim()) return toast('「新たに確認できた情報」と「変更理由」を入力してください');
+        if (!confirm('修正版として保存します。元の予想も履歴に残ります。よろしいですか？')) return;
+        rec = commitRevision(state.db, d.reviseOf, snap, d.revise);
+      } else {
+        if (!confirm('この予想を確定します。確定後は買い目を書き換えできません。よろしいですか？')) return;
+        rec = commitNew(state.db, snap);
+      }
+      state.db.draft = null;
+      persist(true);
+      state.tab = 'history';
+      state.viewId = rec.id;
+      state.viewRev = null;
+      state.step = 1;
+      render();
+      window.scrollTo(0, 0);
+      toast('保存しました');
+    } catch (e) {
+      toast(e.message);
+    }
+  },
+  'cancel-revise'() {
+    if (!confirm('修正を破棄します。よろしいですか？')) return;
+    state.db.draft = null;
+    persist(true);
+    state.step = 1;
+    render();
+  },
+  'new-draft'() {
+    if (!confirm('入力中の内容を破棄して新しく作成しますか？')) return;
+    state.db.draft = newDraft();
+    state.step = 1;
+    persist(true);
+    render();
+  },
+  open(el) {
+    state.viewId = el.dataset.id;
+    state.viewRev = null;
+    state.resultForm = null;
+    render();
+    window.scrollTo(0, 0);
+  },
+  back() {
+    state.viewId = null;
+    state.resultForm = null;
+    render();
+  },
+  rev(el) {
+    state.viewRev = Number(el.dataset.no);
+    render();
+  },
+  revise() {
+    const rec = state.db.races.find((r) => r.id === state.viewId);
+    if (!rec || rec.result) return;
+    if (state.db.draft && (state.db.draft.horses.length || state.db.draft.reviseOf) && !confirm('入力中の下書きは破棄されます。よろしいですか？')) return;
+    const snap = latestRevision(rec).snapshot;
+    state.db.draft = {
+      race: structuredCloneSafe(snap.race),
+      horses: structuredCloneSafe(snap.horses),
+      odds: structuredCloneSafe(snap.odds),
+      reviseOf: rec.id,
+      revise: { reason: '', newInfo: '' },
+    };
+    persist(true);
+    state.tab = 'new';
+    state.step = 1;
+    render();
+    window.scrollTo(0, 0);
+  },
+  'edit-result'() {
+    const rec = state.db.races.find((r) => r.id === state.viewId);
+    state.resultForm = structuredCloneSafe({ top3: rec.result.top3.map(String), widePayouts: rec.result.widePayouts || {}, trioPayout: rec.result.trioPayout ?? '' });
+    render();
+  },
+  'cancel-result'() {
+    state.resultForm = null;
+    render();
+  },
+  'save-result'() {
+    const rec = state.db.races.find((r) => r.id === state.viewId);
+    const f = state.resultForm;
+    const top3 = f.top3.map(Number);
+    if (top3.some((x) => !(x > 0)) || new Set(top3).size !== 3) return toast('1〜3着を正しく選んでください');
+    const pairs = [comboKey([top3[0], top3[1]]), comboKey([top3[0], top3[2]]), comboKey([top3[1], top3[2]])];
+    const wp = {};
+    for (const k of pairs) {
+      const v = Number(f.widePayouts[k]);
+      wp[k] = Number.isFinite(v) && v > 0 ? v : null;
+    }
+    const tp = Number(f.trioPayout);
+    rec.result = { top3, widePayouts: wp, trioPayout: Number.isFinite(tp) && tp > 0 ? tp : null, recordedAt: new Date().toISOString() };
+    state.resultForm = null;
+    persist(true);
+    render();
+    toast('結果を保存しました');
+  },
+  delete() {
+    if (!confirm('この予想記録を完全に削除します。成績集計からも消えます。よろしいですか？')) return;
+    state.db.races = state.db.races.filter((r) => r.id !== state.viewId);
+    state.viewId = null;
+    persist(true);
+    render();
+  },
+  'save-settings'() {
+    const f = state.settingsForm;
+    const num = (v) => Number(v);
+    const out = mergeSettings(null);
+    for (const [k] of SETTING_FIELDS) {
+      const v = num(getPath(f, k));
+      if (!Number.isFinite(v) || v < 0) return toast(`「${SETTING_FIELDS.find((x) => x[0] === k)[1]}」の値が不正です`);
+      setPath(out, k, v);
+    }
+    for (const x of FACTORS) {
+      const v = num(f.weights[x.key]);
+      if (!Number.isFinite(v) || v < 0) return toast(`重み「${x.label}」の値が不正です`);
+      out.weights[x.key] = v;
+    }
+    for (const vt of ['central', 'local']) {
+      if (out.budget[vt] > RULE_MAX_BUDGET[vt]) return toast(`${VENUE_TYPE_LABEL[vt]}の予算はルール上限${RULE_MAX_BUDGET[vt]}円を超えられません`);
+      if (out.budget[vt] % 100 !== 0 || out.budget[vt] < 100) return toast('予算は100円以上・100円単位で入力してください');
+    }
+    for (const k of ['minCoverage', 'minTop3Prob']) if (out[k] > 1) return toast('網羅率・複勝率は0〜1で入力してください');
+    for (const k of ['maxCandidates', 'maxWide', 'maxTrio']) out[k] = Math.max(k === 'maxCandidates' ? 2 : 0, Math.floor(out[k]));
+    if (out.bankrollMultiple < 2) return toast('想定資金は2倍以上にしてください');
+    state.db.settings = out;
+    state.settingsForm = null;
+    persist(true);
+    render();
+    toast('設定を保存しました');
+  },
+  'reset-settings'() {
+    state.settingsForm = mergeSettings(null);
+    render();
+  },
+  export() {
+    const blob = new Blob([exportJSON(state.db)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `keiba-ai-backup-${today()}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  },
+  wipe() {
+    if (!confirm('全ての予想・結果・設定を削除します。元に戻せません。よろしいですか？')) return;
+    if (!confirm('本当に削除しますか？（バックアップ推奨）')) return;
+    state.db = { version: 1, settings: mergeSettings(null), races: [], draft: null };
+    persist(true);
+    state.settingsForm = null;
+    render();
+  },
+};
+
+root.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-action]');
+  if (!el || el.tagName === 'SELECT' || el.tagName === 'INPUT') return;
+  const fn = actions[el.dataset.action];
+  if (fn) fn(el, e);
+});
+
+function onInput(e) {
+  const el = e.target;
+  if (el.id === 'import-file') return;
+  const val = el.type === 'checkbox' ? el.checked : el.value;
+  if (el.dataset.sbind) {
+    setPath(state.settingsForm, el.dataset.sbind, val);
+    return;
+  }
+  if (!el.dataset.bind) return;
+  if (el.dataset.rform) {
+    setPath(state.resultForm, el.dataset.bind, val);
+  } else {
+    setPath(draft(), el.dataset.bind, val);
+    persist();
+  }
+  if (e.type === 'change' && el.dataset.rerender) render();
+  if (el.dataset.live === 'score') updateScore(Number(el.dataset.idx));
+  if (e.type === 'change' && el.type === 'checkbox') render();
+}
+root.addEventListener('input', onInput);
+root.addEventListener('change', onInput);
+
+root.addEventListener('change', async (e) => {
+  if (e.target.id !== 'import-file') return;
+  const file = e.target.files?.[0];
+  if (!file) return;
+  try {
+    const added = importJSON(state.db, await file.text());
+    persist(true);
+    toast(`${added}件の予想を読み込みました（既存IDは上書きしません）`);
+    render();
+  } catch (err) {
+    toast('読み込みに失敗しました: ' + err.message);
+  }
+});
+
+function updateScore(idx) {
+  const d = draft();
+  const a = analyzeRace(d.horses, settings());
+  const h = d.horses[idx];
+  const row = (a.horses || []).find((x) => x.num === Number(h.num));
+  const el = document.getElementById(`score-${idx}`);
+  if (el && row) el.innerHTML = scoreBadge(row);
+}
+
+render();

@@ -1,0 +1,9 @@
+{
+  "name": "競馬予想ノート",
+  "short_name": "競馬予想",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f5f5f0",
+  "theme_color": "#14532d",
+  "lang": "ja"
+}

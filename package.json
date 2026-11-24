@@ -1,0 +1,11 @@
+{
+  "name": "keiba-ai",
+  "version": "0.1.0",
+  "private": true,
+  "description": "個人用 競馬予想・馬券戦略Webアプリ（ワイド＋三連複）",
+  "type": "module",
+  "scripts": {
+    "start": "python3 -m http.server 8000",
+    "test": "node --test tests/*.test.js"
+  }
+}
