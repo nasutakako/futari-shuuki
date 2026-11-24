@@ -96,7 +96,7 @@ function* subsets(arr) {
  * - 総額は予算以内、各買い目は100円以上・100円単位
  * - ワイド1点だけの的中で 払戻 ≥ max(最低払戻, 総額×比率)（保守的オッズ）
  * - 三連複1点の払戻だけで（ワイドを含めず）払戻 ≥ max(最低払戻, 総額×比率)
- * - 三連複は選んだワイドの2頭を含む。三連複の合計はワイドの合計以下
+ * - 三連複はワイドと同じ馬でなくてよい（候補馬の中から三連複そのものの期待値で選ぶ）。三連複の合計はワイドの合計以下
  */
 export function allocate(bets, dist, { budget, bankroll, settings }) {
   const groups = outcomeGroups(bets, dist);
@@ -120,7 +120,7 @@ export function allocate(bets, dist, { budget, bankroll, settings }) {
   let best = null;
   for (const ws of subsets(wideIdx)) {
     if (!ws.length) continue;
-    const trioPool = trioIdx.filter((t) => ws.some((w) => covers(t, w)));
+    const trioPool = trioIdx;
     for (const ts of subsets(trioPool)) {
       const sel = [...ws, ...ts];
       for (let T = UNIT; T <= budget; T += UNIT) {
@@ -313,8 +313,7 @@ export function buildPlan({ race, analysis, odds, settings }) {
     const subPairs = [comboKey([tr[0], tr[1]]), comboKey([tr[0], tr[2]]), comboKey([tr[1], tr[2]])];
     const linked = subPairs.filter((k) => wideKeys.has(k));
     let reason = '';
-    if (!linked.length) reason = '選定したワイドの組み合わせを含まない';
-    else if (o < s.minTrioOdds) reason = `低配当（${o}倍 < 基準${s.minTrioOdds}倍）`;
+    if (o < s.minTrioOdds) reason = `低配当（${o}倍 < 基準${s.minTrioOdds}倍）`;
     else if (ev < s.minEvTrio) reason = `期待値不足（${ev.toFixed(2)} < 基準${s.minEvTrio}）`;
     plan.trioEval.push({ key, horses: tr, prob, odds: o, ev, linked, status: reason ? 'rejected' : 'ok', reason });
   }
@@ -396,7 +395,14 @@ function explain(plan, analysis, s) {
       r.push(
         `ワイド${b.key}：推定的中率${pct(b.prob)}×保守的オッズ${b.oddsMin}倍＝期待値${b.ev.toFixed(2)}${b.oddsMax !== b.oddsMin ? `（上限オッズなら${b.evMax.toFixed(2)}）` : ''}。単独で基準を満たすため購入。`
       );
-    else r.push(`三連複${b.key}：推定的中率${pct(b.prob)}×${b.odds}倍＝期待値${b.ev.toFixed(2)}。ワイド的中時の上乗せ狙い。`);
+    else {
+      const wideKeys = plan.bets.filter((x) => x.type === 'wide').map((x) => x.key);
+      const pairs = [[0, 1], [0, 2], [1, 2]].map(([i, j]) => [b.horses[i], b.horses[j]].sort((x, y) => x - y).join('-'));
+      const overlap = pairs.filter((k) => wideKeys.includes(k));
+      r.push(
+        `三連複${b.key}：推定的中率${pct(b.prob)}×${b.odds}倍＝期待値${b.ev.toFixed(2)}。${overlap.length ? `ワイド${overlap.join('・')}と重なるので、当たればワイドも同時に当たる。` : 'ワイドとは別の組み合わせで、三連複単独の期待値で選んだ。'}`
+      );
+    }
   }
   const tg = returnTargets(plan.total, s);
   const wideRets = sim.perBet.filter((p) => p.type === 'wide').map((p) => p.returnMin);

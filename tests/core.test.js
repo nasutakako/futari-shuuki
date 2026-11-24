@@ -218,3 +218,17 @@ test('回収目標を満たせない低オッズのみなら見送り', () => {
   assert.equal(plan.status, 'skip');
   assert.ok(plan.skipReasons[0].includes('回収目標'));
 });
+
+test('三連複はワイドの馬を含まなくても、期待値があれば選べる', async () => {
+  const { allocate } = await import('../js/strategy.js');
+  const nums = [1, 2, 3, 4, 5, 6];
+  const d = top3Distribution(nums, [0.3, 0.25, 0.15, 0.12, 0.1, 0.08]);
+  const pw = pairProb(d, 1, 2);
+  const pt = d.find((x) => x.key === '3-4-5').p;
+  const bets = [
+    { type: 'wide', key: '1-2', horses: [1, 2], oddsMin: (1.4 / pw).toFixed(1) * 1, oddsMax: (1.6 / pw).toFixed(1) * 1 },
+    { type: 'trio', key: '3-4-5', horses: [3, 4, 5], odds: Math.round(1.8 / pt) },
+  ];
+  const st = allocate(bets, d, { budget: 1500, bankroll: 30000, settings: mergeSettings() });
+  assert.ok(st && st[0] > 0 && st[1] > 0, `stakes=${st}`);
+});
