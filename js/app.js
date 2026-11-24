@@ -6,6 +6,7 @@ import { loadDB, saveDB, commitNew, commitRevision, exportJSON, importJSON } fro
 import { settle, aggregate, latestRevision } from './stats.js';
 import { jra, initJra, onJraChange, watchRace, requestJra } from './jra-bridge.js';
 import { publicationSchedule, scheduleStatus, formatJst } from './jra-schedule.js';
+import { parseOddsPaste } from './paste-parse.js';
 
 const root = document.getElementById('app');
 const state = {
@@ -16,7 +17,7 @@ const state = {
   viewRev: null,
   resultForm: null,
   settingsForm: null,
-  jraSel: { day: null, key: null },
+  jraSel: { date: null, venue: null, key: null },
 };
 
 // ---------- ユーティリティ ----------
@@ -206,12 +207,6 @@ function upcomingSchedule() {
   return days.map((date) => ({ date, items: scheduleStatus(publicationSchedule(date), now) }));
 }
 
-function scheduleList(items) {
-  return `<ul class="sched">${items
-    .map((i) => `<li class="${i.open ? 'open' : ''}"><span>${esc(i.label)}</span><b>${esc(i.label2)}頃〜</b><em>${i.open ? '公開済み' : 'まだ'}</em></li>`)
-    .join('')}</ul>`;
-}
-
 function requestLine() {
   const r = jra.request;
   let html = '';
@@ -225,57 +220,127 @@ function requestLine() {
   return html;
 }
 
+const JRA_VENUES = ['札幌', '函館', '福島', '新潟', '東京', '中山', '中京', '京都', '阪神', '小倉'];
+const NAR_VENUES = ['帯広', '門別', '盛岡', '水沢', '浦和', '船橋', '大井', '川崎', '金沢', '笠松', '名古屋', '園田', '姫路', '高知', '佐賀'];
+const WDAY = '日月火水木金土';
+const mdw = (date) => {
+  const [y, m, d] = date.split('-').map(Number);
+  return `${m}/${d}(${WDAY[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]})`;
+};
+
 function renderJraPanel() {
+  const vt = draft().race.venueType;
+  const seg = `<div class="seg" role="tablist">
+      <button class="${vt === 'central' ? 'on' : ''}" data-action="vt" data-vt="central" role="tab" aria-selected="${vt === 'central'}">中央競馬（JRA）</button>
+      <button class="${vt === 'local' ? 'on' : ''}" data-action="vt" data-vt="local" role="tab" aria-selected="${vt === 'local'}">地方競馬</button>
+    </div>`;
+  return seg + (vt === 'local' ? renderLocalPanel() : renderCentralPanel());
+}
+
+/** 次の開催の公開予定（1行ずつのコンパクト表示） */
+function nextScheduleHtml() {
   const up = upcomingSchedule();
-  const upHtml = `<details ${jra.week ? '' : 'open'}><summary>次の開催の公開予定（JRA公式発表に基づく目安）</summary>
-    ${up.map((d) => `<p class="small"><b>${esc(d.date)}（${'日月火水木金土'[new Date(d.date + 'T00:00:00Z').getUTCDay()]}）のレース</b></p>${scheduleList(d.items)}`).join('')}
-    <p class="hint">GIなど一部の重賞は時刻が異なります。オッズは発売開始とともに表示され、JRAサイトへの反映に15分ほどかかることがあります。</p></details>`;
-  if (!jra.ready) return `<h2>JRAから取り込む</h2><p class="hint">読み込み中…</p>`;
+  return `<div class="next">
+    <p class="next-title">次の開催の公開予定 <small>JRA公式発表に基づく目安</small></p>
+    ${up
+      .map((d) => {
+        const it = Object.fromEntries(d.items.map((i) => [i.key, i]));
+        const cell = (i, label) => (i ? `<span class="pub ${i.open ? 'open' : ''}"><em>${label}</em>${esc(i.label2)}〜${i.open ? '<b>公開済</b>' : ''}</span>` : '');
+        return `<div class="next-row"><span class="next-day">${mdw(d.date)}</span>${cell(it.entries, '出馬表')}${cell(it.odds, 'オッズ')}</div>`;
+      })
+      .join('')}
+    <p class="hint">馬番なしの出馬表は木曜16時頃。GIなどは時刻が異なります。サイト反映まで15分ほどかかることがあります。</p>
+  </div>`;
+}
+
+function renderCentralPanel() {
+  if (!jra.ready) return '<p class="hint">読み込み中…</p>';
   if (!jra.db)
-    return `<h2>JRAから取り込む</h2><div class="notice">JRAからの取得は、このアプリを claude.ai 上で開いたときに使えます。下の公開予定を参考に、出馬表とオッズは手入力してください。</div>${upHtml}`;
+    return `<div class="notice">JRAからの取得は、このアプリを claude.ai 上で開いたときに使えます。出馬表とオッズは手入力してください。</div>${nextScheduleHtml()}`;
   const w = jra.week;
-  let body = '';
+  const days = w?.days || [];
+  const dates = [...new Set(days.map((d) => d.date))];
+  const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+  const selDate = state.jraSel.date && dates.includes(state.jraSel.date) ? state.jraSel.date : dates.find((d) => d >= today) || dates[dates.length - 1];
+  const dayList = days.filter((d) => d.date === selDate);
+  const selVenue = state.jraSel.venue && dayList.some((d) => d.venue === state.jraSel.venue) ? state.jraSel.venue : dayList[0]?.venue;
+  const day = dayList.find((d) => d.venue === selVenue);
+  const stale = dates.length && dates.every((d) => d < today);
+  let body;
   if (!w) {
-    body = `<p class="small">開催一覧はまだ取得していません。</p>`;
+    body = `<div class="empty-box"><p>開催一覧をまだ取得していません。</p><button class="btn primary" data-action="jra-week">今週の開催一覧を取得</button><p class="hint">取得には1〜2分かかります。</p></div>`;
   } else {
-    const days = w.days || [];
-    const dayIdx = state.jraSel.day ?? 0;
-    const day = days[dayIdx];
-    body = `<p class="hint">開催一覧: ${fmtTime(w.fetchedAt)} 取得</p>
-      ${days.length ? `<label class="field"><span>開催</span><select data-jra="day">${days.map((d, i) => `<option value="${i}" ${i === dayIdx ? 'selected' : ''}>${esc(d.date)} ${esc(d.meeting)}</option>`).join('')}</select></label>` : '<p class="empty">開催情報がありません。</p>'}
-      ${day ? `<div class="race-grid">${day.races.map((r) => `<button class="race-btn ${state.jraSel.key === r.key ? 'on' : ''}" data-action="jra-pick" data-day="${dayIdx}" data-key="${esc(r.key)}"><b>${r.raceNo}R</b><span>${esc(r.postTime)}</span><small>${esc(r.name.split(' ')[0])}</small></button>`).join('')}</div>` : ''}
-      ${renderJraRace(day)}`;
+    body = `
+      ${stale ? '<div class="notice">表示中の一覧は先週分です。今週の出馬表が公開されたら「更新」を押してください。</div>' : ''}
+      <div class="chips" role="tablist" aria-label="日付">${dates.map((d) => `<button class="chip ${d === selDate ? 'on' : ''}" data-action="jra-date" data-date="${d}">${mdw(d)}</button>`).join('')}</div>
+      <div class="chips" role="tablist" aria-label="競馬場">${dayList.map((d) => `<button class="chip ${d.venue === selVenue ? 'on' : ''}" data-action="jra-venue" data-venue="${esc(d.venue)}">${esc(d.venue)}<small>${esc(d.meeting)}</small></button>`).join('')}</div>
+      ${day ? `<ul class="race-list">${day.races.map((r) => raceRow(r)).join('')}</ul>` : ''}
+      ${renderJraRace(day)}
+      <div class="panel-foot"><span class="hint">一覧 ${fmtTime(w.fetchedAt)} 取得</span><button class="btn sm" data-action="jra-week">一覧を更新</button></div>`;
   }
-  return `<h2>JRAから取り込む <small class="muted">中央競馬</small></h2>
-    ${requestLine()}
-    ${body}
-    <div class="row gap"><button class="btn sm" data-action="jra-week">${w ? '開催一覧を更新' : '今週の開催一覧を取得'}</button></div>
-    ${upHtml}`;
+  return `${requestLine()}${body}<details class="sched-box"><summary>出馬表・オッズはいつから見られる？</summary>${nextScheduleHtml()}</details>`;
+}
+
+function raceRow(r) {
+  const [title, ...rest] = String(r.name).split(' ');
+  const got = jra.races[r.key];
+  const on = state.jraSel.key === r.key;
+  return `<li><button class="race-row ${on ? 'on' : ''}" data-action="jra-pick" data-key="${esc(r.key)}" aria-pressed="${on}">
+    <span class="rno">${r.raceNo}<small>R</small></span>
+    <span class="rbody"><span class="rname">${esc(title)}</span><span class="rmeta">${esc(r.postTime)}発走・${esc(r.surface)}${r.distance || ''}m・${r.headcount || '—'}頭${rest.length ? '・' + esc(rest.join(' ')) : ''}</span></span>
+    ${got ? `<span class="badge ${got.odds?.available ? 'green' : 'gray'}">${got.odds?.available ? 'オッズ取得済' : '出馬表のみ'}</span>` : ''}
+  </button></li>`;
 }
 
 function renderJraRace(day) {
   const key = state.jraSel.key;
-  if (!day || !key) return '<p class="hint">レースを選ぶと、出馬表とオッズを取得できます。</p>';
+  if (!day || !key) return '';
   const r = day.races.find((x) => x.key === key);
   if (!r) return '';
   const data = jra.races[key];
   const sched = scheduleStatus(publicationSchedule(day.date, { name: r.name, grade: data?.race?.grade }));
   const odds = data?.odds;
-  let st = '<p class="small">このレースはまだ取得していません。</p>';
-  if (data) {
+  const req = jra.request;
+  const busy = req && req.key === key && (req.status === 'pending' || req.status === 'running');
+  let st;
+  if (busy) st = '<p class="state busy">JRAから取得中です（1〜2分）。この画面のままお待ちください。</p>';
+  else if (!data) st = '<p class="state">まだ取得していません。</p>';
+  else {
     const nW = Object.keys(odds?.wide || {}).length;
     const nT = Object.keys(odds?.trio || {}).length;
-    st = `<p class="small">取得: <b>${fmtTime(data.fetchedAt)}</b>（${data.horses.length}頭${data.horses.some((h) => h.scratched) ? `・取消 ${data.horses.filter((h) => h.scratched).map((h) => h.num).join(',')}番` : ''}）</p>
-      <p class="small">オッズ: ${odds?.available ? `${esc(odds.status || '')}・ワイド${nW}通り・3連複${nT}通り` : '<b>まだ発表されていません</b>'}</p>
-      ${(data.notes || []).map((n) => `<p class="hint">${esc(n)}</p>`).join('')}`;
+    const scr = data.horses.filter((h) => h.scratched).map((h) => h.num);
+    st = `<dl class="got">
+        <dt>取得</dt><dd>${fmtTime(data.fetchedAt)}</dd>
+        <dt>出走</dt><dd>${data.horses.length - scr.length}頭${scr.length ? `（取消 ${scr.join('・')}番）` : ''}</dd>
+        <dt>オッズ</dt><dd>${odds?.available ? `${esc(odds.status || '')}／ワイド${nW}・三連複${nT}通り` : '<b>まだ発表されていません</b>'}</dd>
+      </dl>`;
   }
-  return `<div class="jra-race">
-    <p><b>${esc(day.venue)}${r.raceNo}R ${esc(r.name)}</b><br><span class="muted small">${esc(r.postTime)}発走・${esc(r.surface)}${r.distance || ''}m・${r.headcount || '—'}頭</span></p>
-    ${scheduleList(sched)}
+  return `<div class="race-card" id="race-card">
+    <p class="rc-title">${esc(day.venue)}${r.raceNo}R ${esc(String(r.name).split(' ')[0])}</p>
+    <p class="rc-meta">${esc(day.date)} ${esc(r.postTime)}発走・${esc(r.surface)}${r.distance || ''}m・${r.headcount || '—'}頭</p>
+    <ul class="rc-sched">${sched.map((i) => `<li class="${i.open ? 'open' : ''}"><span>${esc(i.label)}</span><span>${esc(i.label2)}〜</span><b>${i.open ? '公開済' : 'まだ'}</b></li>`).join('')}</ul>
     ${st}
-    <div class="row gap">
-      <button class="btn sm" data-action="jra-fetch-race">${data ? '最新の出馬表・オッズを取得' : '出馬表・オッズを取得'}</button>
-      ${data ? '<button class="btn sm primary" data-action="jra-apply">このデータを入力に反映</button>' : ''}
+    <div class="rc-actions">
+      <button class="btn ${data ? '' : 'primary'}" data-action="jra-fetch-race" ${busy ? 'disabled' : ''}>${data ? '最新に更新' : 'JRAから取得'}</button>
+      ${data ? '<button class="btn primary" data-action="jra-apply">入力に反映 →</button>' : ''}
+    </div>
+  </div>`;
+}
+
+function renderLocalPanel() {
+  return `<div class="local">
+    <div class="notice">地方競馬の公式サイトは、出馬表・オッズのページをプログラムで取得することを robots.txt で禁止しているため、自動取得はしません。公式サイトを開いて、表示された内容をコピー＆貼り付けしてください。</div>
+    <ol class="howto">
+      <li><span>1</span>下の「レース情報」で競馬場・レース番号などを入力</li>
+      <li><span>2</span>②出走馬で「まとめて貼り付け」（馬番・馬名・騎手・単勝）</li>
+      <li><span>3</span>④候補・オッズで「オッズをまとめて貼り付け」（ワイド・三連複）</li>
+    </ol>
+    <a class="btn" href="https://www.keiba.go.jp/" target="_blank" rel="noopener">地方競馬公式サイトを開く ↗</a>
+    <div class="next">
+      <p class="next-title">発売時間（即PATでの地方競馬） <small>JRA公式FAQより</small></p>
+      <div class="next-row"><span class="next-day">通常</span><span class="pub"><em>オッズ</em>当日10:00〜発走2分前</span></div>
+      <div class="next-row"><span class="next-day">ナイター</span><span class="pub"><em>オッズ</em>当日12:00〜発走2分前</span></div>
+      <p class="hint">名古屋・高知のナイターは時間が異なります。前日発売・夜間発売はありません。開催日程は公式サイトで確認してください。</p>
     </div>
   </div>`;
 }
@@ -328,17 +393,17 @@ function renderStep1() {
   const isEmpty = !draft().horses.length && !r.venue && !r.name;
   return `<section class="card" id="jra-panel">${renderJraPanel()}</section>
   ${isEmpty ? `<section class="card"><p class="small">初めての方は、架空のサンプルで操作の流れを確認できます。</p><button class="btn" data-action="load-sample">サンプルを読み込む</button></section>` : ''}<section class="card">
-    <h2>① レース情報</h2>
+    <h2>① レース情報 <small class="muted">${VENUE_TYPE_LABEL[r.venueType]}競馬</small></h2>
     <div class="grid2">
       ${field('開催日', input('race.date', r.date, 'type="date"'))}
-      ${field('区分', select('race.venueType', r.venueType, [['central', '中央競馬'], ['local', '地方競馬']], 'data-rerender="1"'))}
-      ${field('競馬場', input('race.venue', r.venue, 'placeholder="例: 東京"'))}
+      ${field('競馬場', input('race.venue', r.venue, `placeholder="例: ${r.venueType === 'local' ? '大井' : '東京'}" id="venue-input"`))}
       ${field('レース番号', input('race.raceNo', r.raceNo, 'inputmode="numeric" placeholder="例: 11"'))}
       ${field('レース名', input('race.name', r.name, 'placeholder="例: ○○ステークス"'), 'full')}
       ${field('コース', select('race.surface', r.surface, [['芝', '芝'], ['ダート', 'ダート'], ['障害', '障害']]))}
       ${field('距離(m)', input('race.distance', r.distance, 'inputmode="numeric" placeholder="例: 1600"'))}
       ${field('馬場状態', select('race.going', r.going, [['良', '良'], ['稍重', '稍重'], ['重', '重'], ['不良', '不良'], ['不明', '不明']]))}
     </div>
+    <div class="chips venue-chips" aria-label="競馬場">${(r.venueType === 'local' ? NAR_VENUES : JRA_VENUES).map((v) => `<button class="chip sm ${r.venue === v ? 'on' : ''}" data-action="venue" data-venue="${v}">${v}</button>`).join('')}</div>
     ${field('展開・レースのメモ（任意）', `<textarea data-bind="race.memo" rows="3" placeholder="例: 内枠先行有利の馬場。逃げ馬が揃った">${esc(r.memo)}</textarea>`, 'full')}
     <p class="hint">このレースの予算上限: <b>${yen(effectiveBudget(r.venueType, s))}</b>（${VENUE_TYPE_LABEL[r.venueType]}ルール上限 ${yen(RULE_MAX_BUDGET[r.venueType])}）。予算は使い切りません。</p>
   </section>`;
@@ -482,6 +547,12 @@ function renderStep4() {
   ${
     candidates.length >= 2
       ? `<section class="card">
+    <details class="paste" ${d.race.venueType === 'local' ? 'open' : ''}><summary>オッズをまとめて貼り付け</summary>
+      <p class="hint">公式サイトなどでオッズ表を選択してコピーし、貼り付けてください。1行に1組、「1-2 3.4-4.1」（ワイド）、「1-2-3 45.6」（三連複）の形で読み取ります。読めない行は無視します。</p>
+      <select id="odds-paste-mode"><option value="auto">自動判別</option><option value="wide">ワイドとして読む</option><option value="trio">三連複として読む</option></select>
+      <textarea id="odds-paste" rows="5" placeholder="1-2 3.4-4.1&#10;1-3 8.2-9.5&#10;1-2-3 45.6"></textarea>
+      <button class="btn" data-action="odds-paste">取り込む</button>
+    </details>
     <h3>ワイドのオッズ（${pairs.length}通り）</h3>
     <p class="hint">幅表示はそのまま下限・上限を入力。1つだけ表示なら下限のみでOK。計算は下限（保守的）を基準にします。未入力の組み合わせは購入対象外になります。</p>
     ${pairInputs}
@@ -852,12 +923,48 @@ const actions = {
     updateJraPanel();
   },
   async 'jra-pick'(el) {
-    state.jraSel = { day: Number(el.dataset.day), key: el.dataset.key };
+    state.jraSel = { ...state.jraSel, key: el.dataset.key };
     watchRace(el.dataset.key);
     updateJraPanel();
+    document.getElementById('race-card')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  },
+  async 'jra-date'(el) {
+    state.jraSel = { date: el.dataset.date, venue: null, key: null };
+    updateJraPanel();
+  },
+  async 'jra-venue'(el) {
+    state.jraSel = { ...state.jraSel, venue: el.dataset.venue, key: null };
+    updateJraPanel();
+  },
+  async vt(el) {
+    const d = draft();
+    if (d.race.venueType === el.dataset.vt) return;
+    d.race.venueType = el.dataset.vt;
+    if (d.race.venue && !(el.dataset.vt === 'local' ? NAR_VENUES : JRA_VENUES).includes(d.race.venue)) d.race.venue = '';
+    persist();
+    render();
+  },
+  async venue(el) {
+    draft().race.venue = el.dataset.venue;
+    persist();
+    render();
+  },
+  async 'odds-paste'() {
+    const text = document.getElementById('odds-paste')?.value || '';
+    const mode = document.getElementById('odds-paste-mode')?.value || 'auto';
+    const r = parseOddsPaste(text, mode);
+    const nW = Object.keys(r.wide).length;
+    const nT = Object.keys(r.trio).length;
+    if (!nW && !nT) return toast('オッズを読み取れませんでした。「1-2 3.4-4.1」「1-2-3 45.6」の形式か確認してください');
+    const d = draft();
+    Object.assign(d.odds.wide, r.wide);
+    Object.assign(d.odds.trio, r.trio);
+    persist(true);
+    render();
+    toast(`ワイド${nW}件・三連複${nT}件を取り込みました${r.skipped ? `（読めなかった行 ${r.skipped}）` : ''}`);
   },
   async 'jra-fetch-race'() {
-    const day = jra.week?.days?.[state.jraSel.day ?? 0];
+    const day = (jra.week?.days || []).find((d) => d.races.some((x) => x.key === state.jraSel.key));
     const r = day?.races.find((x) => x.key === state.jraSel.key);
     if (!r) return;
     try {
@@ -1141,13 +1248,6 @@ root.addEventListener('click', (e) => {
 function onInput(e) {
   const el = e.target;
   if (el.id === 'import-file') return;
-  if (el.dataset.jra === 'day') {
-    if (e.type === 'change') {
-      state.jraSel = { day: Number(el.value), key: null };
-      updateJraPanel();
-    }
-    return;
-  }
   const val = el.type === 'checkbox' ? el.checked : el.value;
   if (el.dataset.sbind) {
     setPath(state.settingsForm, el.dataset.sbind, val);

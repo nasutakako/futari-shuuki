@@ -230,3 +230,55 @@ textarea { resize: vertical; }
 .race-btn small { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .race-btn.on { border-color: var(--accent); background: var(--accent-soft); }
 .jra-race { border-top: 1px solid var(--line); padding-top: 8px; }
+
+/* 中央・地方の切り替えと取り込みパネル */
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; background: var(--bg); border-radius: 12px; margin-bottom: 12px; }
+.seg button { font: inherit; font-size: 14px; font-weight: 600; padding: 10px 6px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); cursor: pointer; }
+.seg button.on { background: var(--card); color: var(--accent); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); }
+.chips { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 8px; -webkit-overflow-scrolling: touch; }
+.chip { font: inherit; flex: 0 0 auto; font-size: 14px; font-weight: 600; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; display: inline-flex; align-items: baseline; gap: 6px; }
+.chip small { font-size: 11px; font-weight: 400; color: var(--muted); }
+.chip.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.chip.on small { color: var(--on-accent); opacity: 0.8; }
+.chip.sm { font-size: 13px; padding: 5px 11px; }
+.venue-chips { flex-wrap: wrap; overflow: visible; }
+.race-list { list-style: none; padding: 0; margin: 0 0 8px; border-top: 1px solid var(--line); }
+.race-row { font: inherit; width: 100%; display: flex; align-items: center; gap: 10px; padding: 10px 4px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--ink); text-align: left; cursor: pointer; }
+.race-row.on { background: var(--accent-soft); }
+.race-row .rno { flex: 0 0 44px; font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; text-align: right; }
+.race-row .rno small { font-size: 11px; font-weight: 600; margin-left: 1px; }
+.race-row .rbody { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.race-row .rname { font-size: 15px; font-weight: 600; }
+.race-row .rmeta { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.race-row .badge { flex: 0 0 auto; }
+.race-card { border: 2px solid var(--accent); border-radius: var(--radius); padding: 12px; margin: 8px 0 12px; }
+.rc-title { font-size: 17px; font-weight: 800; margin: 0; }
+.rc-meta { font-size: 13px; color: var(--muted); margin: 2px 0 8px; }
+.rc-sched { list-style: none; padding: 0; margin: 0 0 8px; font-size: 13px; }
+.rc-sched li { display: grid; grid-template-columns: 1fr auto 52px; gap: 8px; padding: 5px 0; border-bottom: 1px dashed var(--line); font-variant-numeric: tabular-nums; }
+.rc-sched li b { font-size: 11px; text-align: center; border-radius: 999px; background: var(--bg); color: var(--muted); font-weight: 600; padding: 1px 0; }
+.rc-sched li.open b { background: var(--accent-soft); color: var(--accent); }
+.got { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 14px; margin: 8px 0; }
+.got dt { color: var(--muted); }
+.got dd { margin: 0; font-variant-numeric: tabular-nums; }
+.state { font-size: 14px; color: var(--muted); }
+.state.busy { color: var(--accent); font-weight: 600; }
+.rc-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.rc-actions .btn { padding: 12px 8px; font-size: 15px; }
+.rc-actions .btn:only-child { grid-column: 1 / -1; }
+.btn:disabled { opacity: 0.5; cursor: default; }
+.panel-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 4px; }
+.empty-box { text-align: center; padding: 12px 0; }
+.next { background: var(--bg); border-radius: 10px; padding: 10px 12px; margin: 8px 0; }
+.next-title { font-size: 13px; font-weight: 700; margin: 0 0 6px; }
+.next-title small { font-weight: 400; color: var(--muted); font-size: 11px; }
+.next-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 4px 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+.next-day { font-weight: 700; min-width: 56px; }
+.pub { display: inline-flex; align-items: center; gap: 4px; }
+.pub em { font-style: normal; font-size: 11px; color: var(--muted); }
+.pub b { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+.sched-box summary { font-size: 13px; }
+.howto { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 6px; font-size: 14px; }
+.howto li { display: flex; gap: 8px; align-items: baseline; }
+.howto span { flex: 0 0 22px; height: 22px; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.local a.btn { text-decoration: none; }
