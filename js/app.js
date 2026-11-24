@@ -6,7 +6,7 @@ import { loadDB, saveDB, commitNew, commitRevision, exportJSON, importJSON } fro
 import { settle, aggregate, latestRevision } from './stats.js';
 import { jra, initJra, onJraChange, watchRace, requestJra } from './jra-bridge.js';
 import { publicationSchedule, scheduleStatus, formatJst } from './jra-schedule.js';
-import { parseOddsPaste } from './paste-parse.js';
+import { parseOddsPaste, parseHorsesPaste } from './paste-parse.js';
 
 const root = document.getElementById('app');
 const state = {
@@ -439,7 +439,7 @@ function renderStep2() {
       <button class="btn" data-action="auto-frame">枠を自動計算</button>
     </div>
     <details class="paste"><summary>まとめて貼り付け</summary>
-      <p class="hint">1行1頭：「馬番 馬名 騎手 単勝オッズ」（スペース・タブ・カンマ区切り）</p>
+      <p class="hint">公式サイトの「単勝・複勝オッズ」の表を選択してコピーし、そのまま貼り付けられます（見出し行ごとコピーすると騎手名も読み取ります）。手入力なら1行1頭で「馬番 馬名 騎手 単勝」。</p>
       <textarea id="paste-area" rows="5" placeholder="1 サンプルホース 騎手A 3.4&#10;2 テストラン 騎手B 12.5"></textarea>
       <button class="btn" data-action="paste">取り込む</button>
     </details>
@@ -548,7 +548,7 @@ function renderStep4() {
     candidates.length >= 2
       ? `<section class="card">
     <details class="paste" ${d.race.venueType === 'local' ? 'open' : ''}><summary>オッズをまとめて貼り付け</summary>
-      <p class="hint">公式サイトなどでオッズ表を選択してコピーし、貼り付けてください。1行に1組、「1-2 3.4-4.1」（ワイド）、「1-2-3 45.6」（三連複）の形で読み取ります。読めない行は無視します。</p>
+      <p class="hint">公式サイトのワイド・3連複オッズの表（馬番順）を選択してコピーし、そのまま貼り付けられます。手入力なら1行に1組「1-2 3.4-4.1」（ワイド）、「1-2-3 45.6」（三連複）。読めない行は無視します。</p>
       <select id="odds-paste-mode"><option value="auto">自動判別</option><option value="wide">ワイドとして読む</option><option value="trio">三連複として読む</option></select>
       <textarea id="odds-paste" rows="5" placeholder="1-2 3.4-4.1&#10;1-3 8.2-9.5&#10;1-2-3 45.6"></textarea>
       <button class="btn" data-action="odds-paste">取り込む</button>
@@ -961,7 +961,7 @@ const actions = {
     Object.assign(d.odds.trio, r.trio);
     persist(true);
     render();
-    toast(`ワイド${nW}件・三連複${nT}件を取り込みました${r.skipped ? `（読めなかった行 ${r.skipped}）` : ''}`);
+    toast(`ワイド${nW}件・三連複${nT}件を取り込みました${r.skipped ? `（見出しなど${r.skipped}行は読み飛ばし）` : ''}`);
   },
   async 'jra-fetch-race'() {
     const day = (jra.week?.days || []).find((d) => d.races.some((x) => x.key === state.jraSel.key));
@@ -1025,30 +1025,36 @@ const actions = {
   },
   async paste() {
     const text = document.getElementById('paste-area').value;
+    const { horses, skipped } = parseHorsesPaste(text);
+    if (!horses.length)
+      return toast('出走馬を読み取れませんでした。オッズ（単勝）の表をコピーするか、「馬番 馬名 騎手 単勝」の形で貼り付けてください');
     const d = draft();
-    let added = 0;
-    for (const line of text.split(/\r?\n/)) {
-      const parts = line.trim().split(/[\s,，\t]+/).filter(Boolean);
-      if (parts.length < 2 || !/^\d+$/.test(parts[0])) continue;
-      const num = parts[0];
-      let h = d.horses.find((x) => String(x.num) === num);
+    for (const p of horses) {
+      let h = d.horses.find((x) => String(x.num) === String(p.num));
       if (!h) {
-        h = newHorse(num);
+        h = newHorse(p.num);
         d.horses.push(h);
       }
-      h.name = parts[1] || h.name;
-      if (parts[2]) h.jockey = parts[2];
-      if (parts[3] && parseOdds(parts[3]) !== null) h.winOdds = parts[3];
-      added++;
+      if (h.name && h.name !== p.name) {
+        // 別の馬に変わった場合は評価を持ち越さない
+        h.ratings = {};
+        h.style = '';
+        h.memo = '';
+      }
+      h.name = p.name;
+      if (p.jockey) h.jockey = p.jockey;
+      if (p.winOdds) h.winOdds = p.winOdds;
+      h.scratched = p.scratched;
     }
     d.horses.sort((a, b) => Number(a.num) - Number(b.num));
     const n = Math.max(0, ...d.horses.map((h) => Number(h.num) || 0));
     d.horses.forEach((h) => {
       if (!h.frame) h.frame = String(frameOf(h.num, n) ?? '');
     });
-    persist();
+    persist(true);
     render();
-    toast(`${added}頭を取り込みました`);
+    const noOdds = horses.filter((h) => !h.winOdds && !h.scratched).length;
+    toast(`${horses.length}頭を取り込みました${noOdds ? `（単勝なし ${noOdds}頭）` : ''}${skipped ? `（見出しなど${skipped}行は読み飛ばし）` : ''}`);
   },
   async commit() {
     const d = draft();
