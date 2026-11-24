@@ -30,6 +30,12 @@ export const DEFAULT_SETTINGS = Object.freeze({
   minEvTrio: 1.1,
   minWideOdds: 1.5,
   minTrioOdds: 5.0,
+  // 回収目標：ワイド1点だけの的中で max(最低払戻, 総額×比率) 以上
+  wideMinReturn: 500,
+  wideReturnRatio: 0.8,
+  // 回収目標：三連複的中時（同時的中ワイド込み）で max(最低払戻, 総額×比率) 以上
+  trioMinReturn: 500,
+  trioReturnRatio: 2.0,
   maxWide: 4,
   maxTrio: 3,
   weights: { ...DEFAULT_WEIGHTS },

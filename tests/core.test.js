@@ -186,3 +186,35 @@ test('修正は理由必須・結果入力後は不可、元の版は残る', ()
   rec.result = { top3: [1, 2, 3] };
   assert.throws(() => commitRevision(db, rec.id, {}, { reason: 'a', newInfo: 'b' }));
 });
+
+test('回収目標：ワイド1点的中で max(500, 総額×0.8)、三連複的中で max(500, 総額×2) 以上', () => {
+  for (const venueType of ['central', 'local']) {
+    for (const factor of [0.8, 1, 1.3]) {
+      const hs = sampleHorses();
+      const s = mergeSettings();
+      const a = analyzeRace(hs, s);
+      const m = marketAnalysis(hs);
+      const odds = allOdds(m, a.horses.map((h) => h.num), factor);
+      const plan = buildPlan({ race: { venueType }, analysis: a, odds, settings: s });
+      if (plan.status !== 'bet') continue;
+      const T = plan.total;
+      for (const b of plan.bets) {
+        assert.ok(b.stake >= 100 && b.stake % 100 === 0);
+        if (b.type === 'wide') assert.ok(b.stake * b.oddsMin >= Math.max(500, 0.8 * T) - 1e-6, `${b.key} ${b.stake}x${b.oddsMin} < target (T=${T})`);
+      }
+      for (const p of plan.simulation.patterns.filter((x) => x.kind === 'trio')) assert.ok(p.returnMin >= Math.max(500, 2 * T) - 1);
+      for (const p of plan.simulation.patterns.filter((x) => x.kind === 'wide')) assert.ok(p.returnMin >= Math.max(500, 0.8 * T) - 1);
+    }
+  }
+});
+
+test('回収目標を満たせない低オッズのみなら見送り', () => {
+  const hs = sampleHorses();
+  const s = mergeSettings({ wideReturnRatio: 10 });
+  const a = analyzeRace(hs, s);
+  const m = marketAnalysis(hs);
+  const odds = allOdds(m, a.horses.map((h) => h.num));
+  const plan = buildPlan({ race: { venueType: 'central' }, analysis: a, odds, settings: s });
+  assert.equal(plan.status, 'skip');
+  assert.ok(plan.skipReasons[0].includes('回収目標'));
+});
