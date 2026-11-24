@@ -76,7 +76,7 @@ function betMult(b, conservative = true) {
   return conservative ? b.oddsMin : b.oddsMax;
 }
 
-/** 回収目標（設定値）。ワイドは1点単独的中時、三連複は的中時（同時的中ワイド込み）の払戻の下限。 */
+/** 回収目標（設定値）。ワイドは1点単独的中時、三連複は三連複1点だけ（ワイドを含めない）の払戻の下限。 */
 export function returnTargets(total, s) {
   return {
     wide: Math.max(Number(s.wideMinReturn) || 0, (Number(s.wideReturnRatio) || 0) * total),
@@ -95,7 +95,7 @@ function* subsets(arr) {
  * 期待対数収益（Kelly基準）が最大のものを選ぶ。どれも「買わない」より悪ければ null（見送り）。
  * - 総額は予算以内、各買い目は100円以上・100円単位
  * - ワイド1点だけの的中で 払戻 ≥ max(最低払戻, 総額×比率)（保守的オッズ）
- * - 三連複的中時（同時に当たるワイド込み）で 払戻 ≥ max(最低払戻, 総額×比率)
+ * - 三連複1点の払戻だけで（ワイドを含めず）払戻 ≥ max(最低払戻, 総額×比率)
  * - 三連複は選んだワイドの2頭を含む。三連複の合計はワイドの合計以下
  */
 export function allocate(bets, dist, { budget, bankroll, settings }) {
@@ -127,10 +127,8 @@ export function allocate(bets, dist, { budget, bankroll, settings }) {
         const tg = returnTargets(T, settings);
         const st = bets.map(() => 0);
         for (const w of ws) st[w] = Math.max(1, Math.ceil(tg.wide / (UNIT * bets[w].oddsMin) - 1e-9));
-        for (const t of ts) {
-          const wideRet = ws.filter((w) => covers(t, w)).reduce((a, w) => a + st[w] * UNIT * bets[w].oddsMin, 0);
-          st[t] = Math.max(1, Math.ceil((tg.trio - wideRet) / (UNIT * bets[t].odds) - 1e-9));
-        }
+        // 三連複は同時に当たるワイドを含めず、三連複だけの払戻で目標を満たす
+        for (const t of ts) st[t] = Math.max(1, Math.ceil(tg.trio / (UNIT * bets[t].odds) - 1e-9));
         let units = st.reduce((a, b) => a + b, 0);
         const target = T / UNIT;
         if (units > target) continue;
@@ -351,7 +349,7 @@ export function buildPlan({ race, analysis, odds, settings }) {
   if (!stakes) {
     const tg = returnTargets(1000, s);
     plan.skipReasons.push(
-      `回収目標（ワイド1点的中で最低${s.wideMinReturn}円かつ総額の${Math.round(s.wideReturnRatio * 100)}%以上、三連複的中で最低${s.trioMinReturn}円かつ総額の${Math.round(s.trioReturnRatio * 100)}%以上。例：1,000円購入ならワイド${tg.wide}円・三連複${tg.trio}円）を満たし、かつ長期的な収益がプラスになる配分が予算内にありません。`
+      `回収目標（ワイド1点的中で最低${s.wideMinReturn}円かつ総額の${Math.round(s.wideReturnRatio * 100)}%以上、三連複の払戻だけ（ワイド除く）で最低${s.trioMinReturn}円かつ総額の${Math.round(s.trioReturnRatio * 100)}%以上。例：1,000円購入ならワイド${tg.wide}円・三連複${tg.trio}円）を満たし、かつ長期的な収益がプラスになる配分が予算内にありません。`
     );
     return plan;
   }
@@ -405,10 +403,10 @@ function explain(plan, analysis, s) {
   r.push(
     `回収目標：ワイド1点だけの的中で${Math.round(tg.wide)}円以上（総額${plan.total}円の${Math.round(s.wideReturnRatio * 100)}%・最低${s.wideMinReturn}円）→ 最小${Math.min(...wideRets)}円で達成（保守的オッズ基準）。`
   );
-  const trioPats = sim.patterns.filter((p) => p.kind === 'trio');
-  if (trioPats.length)
+  const trioRets = sim.perBet.filter((p) => p.type === 'trio').map((p) => p.returnMin);
+  if (trioRets.length)
     r.push(
-      `三連複的中時は${Math.round(tg.trio)}円以上（総額の${Math.round(s.trioReturnRatio * 100)}%・最低${s.trioMinReturn}円、同時的中ワイド込み）→ 最小${Math.min(...trioPats.map((p) => p.returnMin))}円で達成。`
+      `三連複は三連複の払戻だけで${Math.round(tg.trio)}円以上（総額の${Math.round(s.trioReturnRatio * 100)}%・最低${s.trioMinReturn}円、ワイドは含めない）→ 最小${Math.min(...trioRets)}円で達成。同時に当たるワイドの分はさらに上乗せ。`
     );
   else r.push('三連複は回収目標・期待値の条件を満たす組み合わせがないため購入しません。');
   const rec = sim.perBet.filter((p) => p.type === 'wide' && p.recoversTotal).length;

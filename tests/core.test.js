@@ -187,7 +187,7 @@ test('修正は理由必須・結果入力後は不可、元の版は残る', ()
   assert.throws(() => commitRevision(db, rec.id, {}, { reason: 'a', newInfo: 'b' }));
 });
 
-test('回収目標：ワイド1点的中で max(500, 総額×0.8)、三連複的中で max(500, 総額×2) 以上', () => {
+test('回収目標：ワイド1点的中で max(500, 総額×0.8)、三連複単体（ワイド除く）で max(500, 総額×2) 以上', () => {
   for (const venueType of ['central', 'local']) {
     for (const factor of [0.8, 1, 1.3]) {
       const hs = sampleHorses();
@@ -202,7 +202,7 @@ test('回収目標：ワイド1点的中で max(500, 総額×0.8)、三連複的
         assert.ok(b.stake >= 100 && b.stake % 100 === 0);
         if (b.type === 'wide') assert.ok(b.stake * b.oddsMin >= Math.max(500, 0.8 * T) - 1e-6, `${b.key} ${b.stake}x${b.oddsMin} < target (T=${T})`);
       }
-      for (const p of plan.simulation.patterns.filter((x) => x.kind === 'trio')) assert.ok(p.returnMin >= Math.max(500, 2 * T) - 1);
+      for (const b of plan.bets.filter((x) => x.type === 'trio')) assert.ok(b.stake * b.odds >= Math.max(500, 2 * T) - 1e-6, `三連複${b.key}単体 ${b.stake}x${b.odds} < 2x${T}`);
       for (const p of plan.simulation.patterns.filter((x) => x.kind === 'wide')) assert.ok(p.returnMin >= Math.max(500, 0.8 * T) - 1);
     }
   }
