@@ -1,0 +1,235 @@
+rules_version = '2';
+
+// ふたり周期 Firestore Security Rules
+//
+// 基本方針
+// - 既定はすべて拒否。明示的に許可したパスのみアクセス可能。
+// - 記録データは本人のみ書き込み可。承認済み（status == 'active'）パートナーは、
+//   本人が許可した項目（scopes）のサブコレクションだけ読み取り可能。
+// - 共有項目ごとにサブコレクションを分けているため、項目単位の公開制御をルールで強制できる。
+// - 招待コードは SHA-256 ハッシュを ID として保存し、一覧取得は不可。
+//   有効期限・使用回数の検証はルール側で行う。
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- 共通関数 ----------
+    function signedIn() {
+      return request.auth != null;
+    }
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+    function shareDoc(ownerUid) {
+      return /databases/$(database)/documents/shares/$(ownerUid);
+    }
+    function inviteDoc(inviteId) {
+      return /databases/$(database)/documents/invites/$(inviteId);
+    }
+    // 承認済みパートナーで、かつ指定項目の共有が許可されているか
+    function partnerCan(ownerUid, scope) {
+      return signedIn()
+        && request.auth.uid != ownerUid
+        && exists(shareDoc(ownerUid))
+        && get(shareDoc(ownerUid)).data.status == 'active'
+        && get(shareDoc(ownerUid)).data.partnerUid == request.auth.uid
+        && get(shareDoc(ownerUid)).data.scopes[scope] == true;
+    }
+    function isDateStr(v) {
+      return v is string && v.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+    function isShortName(v) {
+      return v is string && v.size() <= 40;
+    }
+    function stampedNow(data) {
+      return data.updatedAt == request.time;
+    }
+    function optLevel(m, k) {
+      return !(k in m) || m[k] in [0, 1, 2];
+    }
+
+    // ---------- プロフィール（本人のみ） ----------
+    match /users/{uid} {
+      function validNotify(n) {
+        return n is map
+          && n.keys().hasOnly(['before3', 'before1', 'start', 'end', 'partnerUpdate'])
+          && n.values().hasOnly([true, false]);
+      }
+      function validProfile(d) {
+        return d.keys().hasOnly(['role', 'displayName', 'notify', 'privacyMode', 'theme', 'createdAt', 'updatedAt'])
+          && (d.role == null || d.role in ['recorder', 'partner'])
+          && isShortName(d.displayName)
+          && validNotify(d.notify)
+          && d.privacyMode is bool
+          && d.theme in ['system', 'light', 'dark']
+          && stampedNow(d);
+      }
+      allow get: if isSelf(uid);
+      allow create: if isSelf(uid) && validProfile(request.resource.data)
+        && request.resource.data.createdAt == request.time;
+      allow update: if isSelf(uid) && validProfile(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isSelf(uid);
+
+      // 周期の初期設定（平均周期・平均生理期間）
+      match /meta/{docId} {
+        allow read: if docId == 'cycle' && (isSelf(uid) || partnerCan(uid, 'periods'));
+        allow create, update: if docId == 'cycle' && isSelf(uid)
+          && request.resource.data.keys().hasOnly(['cycleLength', 'periodLength', 'updatedAt'])
+          && request.resource.data.cycleLength is int
+          && request.resource.data.cycleLength >= 20 && request.resource.data.cycleLength <= 45
+          && request.resource.data.periodLength is int
+          && request.resource.data.periodLength >= 2 && request.resource.data.periodLength <= 10
+          && stampedNow(request.resource.data);
+        allow delete: if isSelf(uid);
+      }
+
+      // 生理記録（開始日・終了日）
+      match /periods/{periodId} {
+        function validPeriod(d) {
+          return d.keys().hasOnly(['start', 'end', 'createdAt', 'updatedAt'])
+            && isDateStr(d.start)
+            && (d.end == null || (isDateStr(d.end) && d.end >= d.start))
+            && stampedNow(d);
+        }
+        allow read: if isSelf(uid) || partnerCan(uid, 'periods');
+        allow create: if isSelf(uid) && periodId.size() <= 40 && validPeriod(request.resource.data)
+          && request.resource.data.createdAt == request.time;
+        allow update: if isSelf(uid) && validPeriod(request.resource.data)
+          && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if isSelf(uid);
+      }
+
+      // 体の記録（経血量・症状）: 共有項目 symptoms
+      match /body/{date} {
+        function validBody(d) {
+          return d.keys().hasOnly(['date', 'flow', 'symptoms', 'updatedAt'])
+            && d.date == date
+            && (d.flow == null || d.flow in ['spotting', 'light', 'medium', 'heavy'])
+            && d.symptoms is map
+            && d.symptoms.keys().hasOnly(['cramps', 'headache', 'backache', 'sleepy', 'fatigue'])
+            && optLevel(d.symptoms, 'cramps')
+            && optLevel(d.symptoms, 'headache')
+            && optLevel(d.symptoms, 'backache')
+            && optLevel(d.symptoms, 'sleepy')
+            && optLevel(d.symptoms, 'fatigue')
+            && stampedNow(d);
+        }
+        allow read: if isSelf(uid) || partnerCan(uid, 'symptoms');
+        allow create, update: if isSelf(uid) && isDateStr(date) && validBody(request.resource.data);
+        allow delete: if isSelf(uid);
+      }
+
+      // 気分・食欲: 共有項目 mood
+      match /mood/{date} {
+        function validMood(d) {
+          return d.keys().hasOnly(['date', 'moods', 'appetite', 'updatedAt'])
+            && d.date == date
+            && d.moods is list
+            && d.moods.size() <= 3
+            && d.moods.hasOnly(['good', 'calm', 'irritable', 'down', 'anxious', 'sensitive'])
+            && (d.appetite == null || d.appetite in ['low', 'normal', 'high'])
+            && stampedNow(d);
+        }
+        allow read: if isSelf(uid) || partnerCan(uid, 'mood');
+        allow create, update: if isSelf(uid) && isDateStr(date) && validMood(request.resource.data);
+        allow delete: if isSelf(uid);
+      }
+
+      // 自由記述メモ: 共有項目 memo
+      match /memo/{date} {
+        allow read: if isSelf(uid) || partnerCan(uid, 'memo');
+        allow create, update: if isSelf(uid) && isDateStr(date)
+          && request.resource.data.keys().hasOnly(['date', 'text', 'updatedAt'])
+          && request.resource.data.date == date
+          && request.resource.data.text is string
+          && request.resource.data.text.size() <= 500
+          && stampedNow(request.resource.data);
+        allow delete: if isSelf(uid);
+      }
+    }
+
+    // ---------- 招待コード ----------
+    // ドキュメント ID = SHA-256(コード)。コード自体は保存しない。
+    match /invites/{inviteId} {
+      // コードを知っている（= ハッシュを計算できる）ログインユーザーのみ、有効期限内に限り取得可能
+      allow get: if signedIn()
+        && (resource.data.ownerUid == request.auth.uid || resource.data.expiresAt > request.time);
+      // 一覧は本人が発行したものだけ（ownerUid で絞り込むクエリのみ許可）
+      allow list: if signedIn() && resource.data.ownerUid == request.auth.uid;
+
+      allow create: if signedIn()
+        && inviteId.matches('^[0-9a-f]{64}$')
+        && request.resource.data.keys().hasOnly(['ownerUid', 'ownerName', 'createdAt', 'expiresAt', 'maxUses', 'useCount'])
+        && request.resource.data.ownerUid == request.auth.uid
+        && isShortName(request.resource.data.ownerName)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.expiresAt <= request.time + duration.value(25, 'h')
+        && request.resource.data.maxUses == 1
+        && request.resource.data.useCount == 0;
+
+      // 使用（パートナーによる連携申請）: useCount を 1 増やすだけ。
+      // 同じ書き込みで shares/{ownerUid} が新規作成されることを必須とする。
+      allow update: if signedIn()
+        && request.auth.uid != resource.data.ownerUid
+        && resource.data.expiresAt > request.time
+        && resource.data.useCount < resource.data.maxUses
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['useCount'])
+        && request.resource.data.useCount == resource.data.useCount + 1
+        && !exists(shareDoc(resource.data.ownerUid))
+        && existsAfter(shareDoc(resource.data.ownerUid))
+        && getAfter(shareDoc(resource.data.ownerUid)).data.partnerUid == request.auth.uid
+        && getAfter(shareDoc(resource.data.ownerUid)).data.inviteId == inviteId;
+
+      allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid;
+    }
+
+    // ---------- 共有設定（記録者 1 人につき 1 件） ----------
+    match /shares/{ownerUid} {
+      function validScopes(s) {
+        return s is map
+          && s.keys().hasOnly(['periods', 'symptoms', 'mood', 'memo'])
+          && s.keys().hasAll(['periods', 'symptoms', 'mood', 'memo'])
+          && s.values().hasOnly([true, false]);
+      }
+
+      allow get, list: if signedIn()
+        && (request.auth.uid == ownerUid || resource.data.partnerUid == request.auth.uid);
+
+      // パートナーが招待コードを使って「承認待ち」の申請を作成する
+      allow create: if signedIn()
+        && request.auth.uid != ownerUid
+        && request.resource.data.keys().hasOnly(['ownerUid', 'partnerUid', 'ownerName', 'partnerName', 'status', 'scopes', 'inviteId', 'createdAt', 'approvedAt'])
+        && request.resource.data.ownerUid == ownerUid
+        && request.resource.data.partnerUid == request.auth.uid
+        && isShortName(request.resource.data.partnerName)
+        && request.resource.data.status == 'pending'
+        && request.resource.data.scopes == {'periods': false, 'symptoms': false, 'mood': false, 'memo': false}
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.approvedAt == null
+        && request.resource.data.inviteId is string
+        && exists(inviteDoc(request.resource.data.inviteId))
+        && get(inviteDoc(request.resource.data.inviteId)).data.ownerUid == ownerUid
+        && get(inviteDoc(request.resource.data.inviteId)).data.ownerName == request.resource.data.ownerName
+        && get(inviteDoc(request.resource.data.inviteId)).data.expiresAt > request.time
+        && get(inviteDoc(request.resource.data.inviteId)).data.useCount < get(inviteDoc(request.resource.data.inviteId)).data.maxUses
+        && getAfter(inviteDoc(request.resource.data.inviteId)).data.useCount
+             == get(inviteDoc(request.resource.data.inviteId)).data.useCount + 1;
+
+      // 記録者本人が承認・共有項目の変更を行う（パートナーは変更不可）
+      allow update: if isSelf(ownerUid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'scopes', 'approvedAt', 'ownerName'])
+        && request.resource.data.status == 'active'
+        && validScopes(request.resource.data.scopes)
+        && isShortName(request.resource.data.ownerName)
+        && (resource.data.status == 'active'
+              ? request.resource.data.approvedAt == resource.data.approvedAt
+              : request.resource.data.approvedAt == request.time);
+
+      // 連携解除・申請拒否: 記録者・パートナーのどちらからでも可能
+      allow delete: if signedIn()
+        && (request.auth.uid == ownerUid || resource.data.partnerUid == request.auth.uid);
+    }
+  }
+}

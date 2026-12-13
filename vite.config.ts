@@ -1,0 +1,63 @@
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import { VitePWA } from 'vite-plugin-pwa';
+import { readFileSync } from 'node:fs';
+
+const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
+
+// GitHub Pages のプロジェクトページ（https://<user>.github.io/<repo>/）では BASE_PATH=/<repo>/ を指定する
+const base = process.env.BASE_PATH ?? '/';
+
+// エミュレータ利用時のみ、CSP にローカルのエミュレータ接続先を追加する
+const useEmulators = process.env.VITE_USE_FIREBASE_EMULATORS === 'true';
+const emulatorCsp = 'http://127.0.0.1:9099 http://127.0.0.1:8080 ws://127.0.0.1:8080';
+
+export default defineConfig({
+  base,
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version),
+  },
+  build: {
+    sourcemap: false,
+    chunkSizeWarningLimit: 1200,
+  },
+  plugins: [
+    {
+      name: 'csp-emulator-hosts',
+      transformIndexHtml: (html) => html.replace('__CSP_EXTRA_CONNECT__', useEmulators ? emulatorCsp : ''),
+    },
+    react(),
+    VitePWA({
+      registerType: 'autoUpdate',
+      injectRegister: 'auto',
+      includeAssets: ['icons/*.png', 'icons/*.svg'],
+      manifest: {
+        name: 'ふたり周期',
+        short_name: 'ふたり周期',
+        description: 'カップルで生理周期と体調をやさしく共有するアプリ',
+        lang: 'ja',
+        start_url: '.',
+        scope: '.',
+        display: 'standalone',
+        orientation: 'portrait',
+        background_color: '#f6f3ee',
+        theme_color: '#f6f3ee',
+        icons: [
+          { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+          { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+          { src: 'icons/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
+      },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,png,svg,ico,webmanifest}'],
+        navigateFallback: 'index.html',
+        // 通知タップ時の処理（アプリを前面に表示）
+        importScripts: ['sw-notify.js'],
+        // Firebase / Google の API はキャッシュしない（認証・同期は Firestore SDK が管理）
+        navigateFallbackDenylist: [/^\/__\//],
+        cleanupOutdatedCaches: true,
+        maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
+      },
+    }),
+  ],
+});
