@@ -11,6 +11,14 @@ const base = process.env.BASE_PATH ?? '/';
 // エミュレータ利用時のみ、CSP にローカルのエミュレータ接続先を追加する
 const useEmulators = process.env.VITE_USE_FIREBASE_EMULATORS === 'true';
 const emulatorCsp = 'http://127.0.0.1:9099 http://127.0.0.1:8080 ws://127.0.0.1:8080';
+// プッシュ通知サーバー（Cloudflare Workers）の接続先
+let pushOrigin = '';
+try {
+  if (process.env.VITE_PUSH_API_URL) pushOrigin = new URL(process.env.VITE_PUSH_API_URL).origin;
+} catch {
+  pushOrigin = '';
+}
+const extraConnect = [useEmulators ? emulatorCsp : '', pushOrigin].filter(Boolean).join(' ');
 
 export default defineConfig({
   base,
@@ -24,7 +32,7 @@ export default defineConfig({
   plugins: [
     {
       name: 'csp-emulator-hosts',
-      transformIndexHtml: (html) => html.replace('__CSP_EXTRA_CONNECT__', useEmulators ? emulatorCsp : ''),
+      transformIndexHtml: (html) => html.replace('__CSP_EXTRA_CONNECT__', extraConnect),
     },
     react(),
     VitePWA({

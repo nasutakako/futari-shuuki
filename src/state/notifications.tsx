@@ -3,13 +3,14 @@
  *
  * - アプリ内通知: 予定日リマインド・パートナーの記録更新を通知センター（ベル）とトーストで表示
  * - 端末通知: 通知を許可した場合、アプリがバックグラウンドで動作している間に Service Worker 経由で表示
- *   （アプリを完全に閉じている間のプッシュ配信にはサーバー機能が必要なため未対応。docs 参照）
+ *   （プッシュ通知が有効な端末では、送信サーバー（worker/）から届くため重複表示しない）
  * - プライバシーモード: 端末通知（ロック画面等）に生理に関する具体的な文言を出さない
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAppData } from './appData';
 import { readLocal, writeLocal } from './localState';
 import { diffDays, formatJa } from '../lib/date';
+import { getPushState, installPartnerNotifier, type PushState } from '../lib/pushClient';
 
 export interface AppNotification {
   id: string;
@@ -26,6 +27,9 @@ interface NotificationsValue {
   clear(): void;
   permission: NotificationPermission | 'unsupported';
   requestPermission(): Promise<void>;
+  /** アプリを閉じていても届くプッシュ通知の状態 */
+  pushState: PushState;
+  refreshPushState(): Promise<void>;
   /** 画面上部に一時表示するトースト */
   toast: AppNotification | null;
   dismissToast(): void;
@@ -45,7 +49,18 @@ function supportsNotification(): boolean {
 }
 
 export function NotificationsProvider({ children }: { children: ReactNode }) {
-  const { uid, profile, subject, periods, logs, status, dataLoading, today } = useAppData();
+  const { uid, profile, subject, periods, logs, status, dataLoading, today, ownShare } = useAppData();
+  const [pushState, setPushState] = useState<PushState>('unsupported');
+  const refreshPushState = useCallback(async () => {
+    setPushState(await getPushState().catch(() => 'unsupported' as PushState));
+  }, []);
+  useEffect(() => {
+    void refreshPushState();
+  }, [refreshPushState]);
+
+  // 記録者が承認済みパートナーと連携中なら、記録時に送信サーバーへ通知を依頼する
+  const shareActive = profile?.role === 'recorder' && ownShare?.status === 'active';
+  useEffect(() => (shareActive ? installPartnerNotifier() : undefined), [shareActive]);
   const [items, setItems] = useState<AppNotification[]>(() => (uid ? readLocal(uid, 'notifications', []) : []));
   const [toast, setToast] = useState<AppNotification | null>(null);
   const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>(
@@ -73,7 +88,8 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
 
       if (document.visibilityState === 'visible') {
         setToast(n);
-      } else if (supportsNotification() && Notification.permission === 'granted') {
+      } else if (pushState !== 'on' && supportsNotification() && Notification.permission === 'granted') {
+        // プッシュ通知が有効な端末では送信サーバーから届くため、重複して表示しない
         const privacy = profile?.privacyMode ?? true;
         navigator.serviceWorker.ready
           .then((reg) =>
@@ -87,7 +103,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
           .catch(() => undefined);
       }
     },
-    [uid, profile?.privacyMode],
+    [uid, profile?.privacyMode, pushState],
   );
 
   // 予定日リマインド（記録する人・パートナー共通）
@@ -158,10 +174,12 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       clear,
       permission,
       requestPermission,
+      pushState,
+      refreshPushState,
       toast,
       dismissToast: () => setToast(null),
     }),
-    [items, markAllRead, clear, permission, requestPermission, toast],
+    [items, markAllRead, clear, permission, requestPermission, pushState, refreshPushState, toast],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

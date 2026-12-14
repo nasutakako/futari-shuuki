@@ -18,6 +18,7 @@ import { appMode, getFirebase } from '../config/firebase';
 import { toAppError } from '../data/errors';
 import { getRepository } from '../data';
 import { clearAppLocalState } from './localState';
+import { disablePush } from '../lib/pushClient';
 
 export interface AppUser {
   uid: string;
@@ -114,7 +115,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     const repo = getRepository();
     if (appMode === 'demo') return;
-    if (user) clearAppLocalState(user.uid);
+    if (user) {
+      // この端末にプッシュ通知が届かないよう、購読も解除する
+      await disablePush(user.uid).catch(() => undefined);
+      clearAppLocalState(user.uid);
+    }
     await fbSignOut(getFirebase().auth).catch(() => undefined);
     // 端末に残るキャッシュ（IndexedDB）を消去し、初期状態から読み込み直す
     await repo.clearLocalCache();
@@ -144,6 +149,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch (e) {
         throw toAppError(e, '本人確認に失敗しました。');
       }
+      await disablePush(current.uid).catch(() => undefined);
       await repo.deleteAllUserData(current.uid);
       try {
         await deleteUser(current);

@@ -21,6 +21,8 @@
 
    未登録のままビルドすると **デモモード** のアプリとして公開されます（共有機能は使えません）。
 
+   プッシュ通知を使う場合は、[PUSH_SETUP.md](PUSH_SETUP.md) の手順のあと `VITE_PUSH_API_URL` と `VITE_VAPID_PUBLIC_KEY` も登録します。
+
 ## 3. 公開
 
 ```bash
@@ -51,4 +53,4 @@ Actions の完了後、`https://<GitHubユーザー名>.github.io/<リポジト�
 UI・データアクセス・予測ロジックはブラウザ API への依存を分離しているため、
 `npx cap init` → `npx cap add ios/android` で `dist/` をそのまま組み込めます。
 ネイティブ化時は、Google ログインを `@capacitor-firebase/authentication` 等に置き換え、
-ローカル通知を `@capacitor/local-notifications` に差し替えることで、アプリを閉じている間の予定日リマインドも実現できます。
+必要に応じてプッシュ通知を `@capacitor/push-notifications`（FCM / APNs）に差し替えます。

@@ -333,6 +333,32 @@ describe('共有の承認・変更', () => {
   });
 });
 
+describe('プッシュ通知の購読', () => {
+  const sub = () => ({ endpoint: 'https://fcm.googleapis.com/fcm/send/x', p256dh: 'k'.repeat(87), auth: 'a'.repeat(22), tz: 'Asia/Tokyo', updatedAt: serverTimestamp() });
+  const id = 'b'.repeat(64);
+  it('本人は購読を登録・削除できる', async () => {
+    await assertSucceeds(setDoc(doc(db(OWNER), `users/${OWNER}/push/${id}`), sub()));
+    await assertSucceeds(deleteDoc(doc(db(OWNER), `users/${OWNER}/push/${id}`)));
+  });
+  it('https 以外の送信先・不正な ID は拒否', async () => {
+    await assertFails(setDoc(doc(db(OWNER), `users/${OWNER}/push/${id}`), { ...sub(), endpoint: 'http://evil.example.com/' }));
+    await assertFails(setDoc(doc(db(OWNER), `users/${OWNER}/push/abc`), sub()));
+  });
+  it('パートナー・第三者は購読情報を読み書きできない', async () => {
+    await seedShare('active', { periods: true, symptoms: true, mood: true, memo: true });
+    await seed(async (d) => {
+      await setDoc(doc(d, `users/${OWNER}/push/${id}`), { ...sub(), updatedAt: now() });
+    });
+    await assertFails(getDoc(doc(db(PARTNER), `users/${OWNER}/push/${id}`)));
+    await assertFails(getDocs(collection(db(STRANGER), `users/${OWNER}/push`)));
+    await assertFails(setDoc(doc(db(PARTNER), `users/${OWNER}/push/${id}`), sub()));
+  });
+  it('送信サーバー専用の pushState はクライアントから読み書き不可', async () => {
+    await assertFails(getDoc(doc(db(OWNER), `pushState/${OWNER}`)));
+    await assertFails(setDoc(doc(db(OWNER), `pushState/${OWNER}`), { last_update: 0 }));
+  });
+});
+
 describe('データ削除', () => {
   it('本人は自分の記録を削除できる', async () => {
     await seedOwnerData();

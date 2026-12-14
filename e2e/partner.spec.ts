@@ -82,6 +82,14 @@ test('パートナー連携・共有項目・解除・アカウント削除', as
   await a.getByRole('button', { name: '承認して共有を開始' }).click();
   await expect(a.getByText('パートナーと連携中')).toBeVisible();
 
+  // 記録すると送信サーバーへ通知を依頼する（送るのは種類と項目名・ID トークンのみ）
+  const notifyCalls: { auth: string | null; body: string }[] = [];
+  await a.context().route('https://push-api.test/**', async (route) => {
+    const req = route.request();
+    if (req.method() === 'POST') notifyCalls.push({ auth: req.headers()['authorization'] ?? null, body: req.postData() ?? '' });
+    await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Authorization, Content-Type' }, body: '{"sent":1}' });
+  });
+
   // ---- パートナーが閲覧（リアルタイム反映） ----
   await expect(b.getByText('みさきさん・生理中')).toBeVisible();
   await expect(b.getByText('腹痛（軽い）')).toBeVisible();
@@ -104,9 +112,27 @@ test('パートナー連携・共有項目・解除・アカウント削除', as
   await a.getByRole('link', { name: '記録' }).click();
   await a.getByRole('button', { name: '不安' }).click();
   await expect(b.getByText('不安', { exact: true })).toBeVisible();
+  // 画面を離れると、まとめて 1 回だけ依頼される
+  await a.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect.poll(() => notifyCalls.length).toBe(1);
+  expect(notifyCalls[0].auth).toMatch(/^Bearer .+/);
+  expect(JSON.parse(notifyCalls[0].body)).toEqual({ kind: 'update', scopes: ['mood'] });
+  await a.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+  });
+  // 生理終了の記録は即時に依頼される
+  await a.getByRole('button', { name: 'この日で終了' }).click();
+  await expect.poll(() => notifyCalls.some((c) => JSON.parse(c.body).kind === 'end')).toBe(true);
+  expect(notifyCalls.every((c) => !c.body.includes('ひみつ'))).toBe(true);
+
+  // プッシュ通知の設定欄が表示される（ヘッドレス環境では購読自体は行わない）
+  await a.getByRole('link', { name: '設定' }).click();
+  await expect(a.getByRole('switch', { name: 'プッシュ通知' })).toBeVisible();
 
   // ---- 連携解除 ----
-  await a.getByRole('link', { name: '設定' }).click();
   await a.getByRole('button', { name: '連携を解除' }).click();
   await a.getByRole('button', { name: '解除する' }).click();
   await expect(a.getByText('パートナーを招待')).toBeVisible();

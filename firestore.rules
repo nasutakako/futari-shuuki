@@ -135,6 +135,21 @@ service cloud.firestore {
         allow delete: if isSelf(uid);
       }
 
+      // プッシュ通知の購読情報（端末ごと）。本人のみ。送信サーバーは管理者権限で読み取る
+      match /push/{subId} {
+        allow read, delete: if isSelf(uid);
+        allow create, update: if isSelf(uid)
+          && subId.matches('^[0-9a-f]{64}$')
+          && request.resource.data.keys().hasOnly(['endpoint', 'p256dh', 'auth', 'tz', 'updatedAt'])
+          && request.resource.data.endpoint is string
+          && request.resource.data.endpoint.matches('^https://.+')
+          && request.resource.data.endpoint.size() <= 2048
+          && request.resource.data.p256dh is string && request.resource.data.p256dh.size() <= 200
+          && request.resource.data.auth is string && request.resource.data.auth.size() <= 100
+          && request.resource.data.tz is string && request.resource.data.tz.size() <= 64
+          && stampedNow(request.resource.data);
+      }
+
       // 自由記述メモ: 共有項目 memo
       match /memo/{date} {
         allow read: if isSelf(uid) || partnerCan(uid, 'memo');
@@ -147,6 +162,8 @@ service cloud.firestore {
         allow delete: if isSelf(uid);
       }
     }
+
+    // pushState/{uid}（通知の連続送信抑制）は送信サーバー専用。クライアントからは一切アクセス不可（既定拒否）
 
     // ---------- 招待コード ----------
     // ドキュメント ID = SHA-256(コード)。コード自体は保存しない。

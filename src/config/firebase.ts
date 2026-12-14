@@ -37,6 +37,13 @@ export const isFirebaseConfigured = Boolean(
 
 export const appMode: 'firebase' | 'demo' = isFirebaseConfigured ? 'firebase' : 'demo';
 
+/** プッシュ通知サーバー（Cloudflare Workers）の設定。未設定ならアプリを閉じている間の通知は無効 */
+export const pushConfig = {
+  apiUrl: (env.VITE_PUSH_API_URL as string | undefined)?.replace(/\/+$/, '') ?? '',
+  vapidPublicKey: (env.VITE_VAPID_PUBLIC_KEY as string | undefined) ?? '',
+};
+export const isPushConfigured = isFirebaseConfigured && /^https:\/\//.test(pushConfig.apiUrl) && pushConfig.vapidPublicKey.length > 80;
+
 let app: FirebaseApp | null = null;
 let auth: Auth | null = null;
 let db: Firestore | null = null;

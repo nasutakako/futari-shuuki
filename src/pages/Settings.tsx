@@ -9,7 +9,8 @@ import { Banner, Button, Card, ConfirmSheet, PageHeader, Segmented, Stepper, Swi
 import { PartnerLinkSection, RecorderPartnerSection } from '../components/PartnerSection';
 import { CYCLE_LIMITS, PERIOD_LIMITS } from '../lib/cycle';
 import type { NotifyPrefs, Profile, Role, ThemePref } from '../data';
-import { appMode } from '../config/firebase';
+import { appMode, isPushConfigured } from '../config/firebase';
+import { disablePush, enablePush } from '../lib/pushClient';
 
 const NOTIFY_ITEMS: { key: keyof NotifyPrefs; label: string; desc?: string; partnerOnly?: boolean }[] = [
   { key: 'before3', label: '生理予定日の3日前' },
@@ -273,6 +274,7 @@ function NotificationSection() {
           <Switch label="プライバシーモード" checked={profile.privacyMode} onChange={(v) => set({ privacyMode: v })} />
         </div>
       </div>
+      {isPushConfigured ? <PushCard /> : (
       <Card>
         <div className="stack" style={{ gap: 8 }}>
           <div className="row between">
@@ -286,18 +288,69 @@ function NotificationSection() {
               通知を許可する
             </Button>
           ) : null}
-          {permission === 'denied' ? <p className="small muted" style={{ margin: 0 }}>ブラウザまたは端末の設定から通知を許可してください。</p> : null}
-          {permission === 'unsupported' ? (
-            <p className="small muted" style={{ margin: 0 }}>
-              この環境は端末通知に対応していません。iPhone では「ホーム画面に追加」したアプリから利用できます（iOS 16.4 以降）。
-            </p>
-          ) : null}
           <p className="small faint" style={{ margin: 0 }}>
-            通知はアプリ内（右上のベル）に届きます。端末通知はアプリを開いている間・バックグラウンドで動作している間に表示されます。アプリを完全に閉じている間のプッシュ通知には現在対応していません。
+            通知はアプリ内（右上のベル）に届きます。端末通知はアプリを開いている間・バックグラウンドで動作している間に表示されます。
+            {appMode === 'firebase' ? 'アプリを閉じている間の通知を使うには、プッシュ通知サーバーの設定が必要です（管理者向け: docs/PUSH_SETUP.md）。' : ''}
           </p>
         </div>
       </Card>
+      )}
     </div>
+  );
+}
+
+function PushCard() {
+  const { uid } = useAppData();
+  const { pushState, refreshPushState } = useNotifications();
+  const { show } = useFeedback();
+  const online = useOnline();
+  const [busy, setBusy] = useState(false);
+
+  const toggle = async (on: boolean) => {
+    setBusy(true);
+    try {
+      if (on) {
+        await enablePush(uid);
+        show('プッシュ通知をオンにしました');
+      } else {
+        await disablePush(uid);
+        show('この端末のプッシュ通知をオフにしました');
+      }
+    } catch (e) {
+      show(e instanceof Error ? e.message : '設定できませんでした。', 'error');
+    } finally {
+      await refreshPushState();
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card>
+      <div className="stack" style={{ gap: 8 }}>
+        <div className="row between">
+          <span>
+            プッシュ通知
+            <span className="desc small muted" style={{ display: 'block' }}>
+              アプリを閉じていてもこの端末に届きます
+            </span>
+          </span>
+          <Switch
+            label="プッシュ通知"
+            checked={pushState === 'on'}
+            disabled={busy || !online || pushState === 'unsupported' || pushState === 'not-installed' || pushState === 'denied'}
+            onChange={toggle}
+          />
+        </div>
+        {pushState === 'not-installed' ? (
+          <Banner>iPhone では、Safari の共有ボタン →「ホーム画面に追加」から開いたアプリでのみ利用できます（iOS 16.4 以降）。</Banner>
+        ) : null}
+        {pushState === 'denied' ? <Banner kind="warn">通知がブロックされています。端末またはブラウザの設定から許可してください。</Banner> : null}
+        {pushState === 'unsupported' ? <p className="small muted" style={{ margin: 0 }}>この環境はプッシュ通知に対応していません。</p> : null}
+        <p className="small faint" style={{ margin: 0 }}>
+          予定日のお知らせは朝9時ごろに届きます。上のプライバシーモードがオンのときは、ロック画面に「新しいお知らせがあります」とだけ表示されます。通知の内容に症状やメモは含まれません。
+        </p>
+      </div>
+    </Card>
   );
 }
 

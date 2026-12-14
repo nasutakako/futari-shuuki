@@ -57,6 +57,10 @@ export interface Repository {
   /** 連携解除・申請拒否（記録者の場合は自分の uid、パートナーの場合は記録者の uid） */
   deleteShare(ownerUid: string): Promise<void>;
 
+  // ---- プッシュ通知の購読（端末ごと） ----
+  savePushSubscription(uid: string, id: string, sub: { endpoint: string; p256dh: string; auth: string; tz: string }): Promise<void>;
+  deletePushSubscription(uid: string, id: string): Promise<void>;
+
   // ---- 削除 ----
   /** 記録データ（生理記録・体調記録・周期設定）をすべて削除 */
   deleteAllRecords(uid: string): Promise<void>;

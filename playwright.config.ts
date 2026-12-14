@@ -12,6 +12,9 @@ const emulatorEnv = {
   VITE_FIREBASE_PROJECT_ID: 'demo-futari',
   VITE_FIREBASE_APP_ID: '1:000000000000:web:demo',
   VITE_USE_FIREBASE_EMULATORS: 'true',
+  // 送信サーバーはテスト内でリクエストを捕捉する（実際には送信しない）
+  VITE_PUSH_API_URL: 'https://push-api.test',
+  VITE_VAPID_PUBLIC_KEY: 'BLhGdA44EE31hpHdKgE5YMUXW_edAEyw1EZBYFCM0a_Hsa2UC431jhRcvdi5PkVtWiLgpsv6eaQmvk_WtXOrMlE',
 };
 
 export default defineConfig({

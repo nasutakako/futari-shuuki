@@ -187,6 +187,11 @@ export class LocalRepository implements Repository {
     throw notAvailable();
   }
 
+  async savePushSubscription(): Promise<void> {
+    throw new AppError('デモモードではプッシュ通知を利用できません。', 'demo');
+  }
+  async deletePushSubscription(): Promise<void> {}
+
   async deleteAllRecords(): Promise<void> {
     this.write((s) => {
       s.settings = null;

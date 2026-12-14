@@ -53,6 +53,20 @@ export function setBackgroundErrorHandler(fn: (e: AppError) => void) {
   backgroundErrorHandler = fn;
 }
 
+/** 記録イベント（パートナーへのプッシュ通知依頼に使う） */
+export type RecordEvent = { kind: 'start'; date: ISODate } | { kind: 'end'; date: ISODate } | { kind: 'update'; date: ISODate; scope: 'symptoms' | 'mood' | 'memo' };
+let recordEventHandler: (e: RecordEvent) => void = () => {};
+export function setRecordEventHandler(fn: (e: RecordEvent) => void) {
+  recordEventHandler = fn;
+}
+function emit(e: RecordEvent) {
+  try {
+    recordEventHandler(e);
+  } catch {
+    // 通知依頼の失敗は記録の保存に影響させない
+  }
+}
+
 async function commit(p: Promise<unknown>): Promise<void> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     // オフライン: ローカルキャッシュに書き込まれ、再接続時に同期される
@@ -194,11 +208,14 @@ export class FirestoreRepository implements Repository {
   async addPeriod(uid: string, start: ISODate, end: ISODate | null): Promise<string> {
     const ref = doc(collection(this.db, 'users', uid, 'periods'));
     await commit(setDoc(ref, { start, end, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }));
+    emit({ kind: 'start', date: start });
+    if (end) emit({ kind: 'end', date: end });
     return ref.id;
   }
 
   async updatePeriod(uid: string, id: string, start: ISODate, end: ISODate | null): Promise<void> {
     await commit(updateDoc(doc(this.db, 'users', uid, 'periods', id), { start, end, updatedAt: serverTimestamp() }));
+    if (end) emit({ kind: 'end', date: end });
   }
 
   async deletePeriod(uid: string, id: string): Promise<void> {
@@ -224,7 +241,10 @@ export class FirestoreRepository implements Repository {
     }
     // 空になった記録はドキュメントごと削除する（不要なデータを残さない）
     if (empty) await commit(deleteDoc(ref));
-    else await commit(setDoc(ref, { ...data, updatedAt: serverTimestamp() }));
+    else {
+      await commit(setDoc(ref, { ...data, updatedAt: serverTimestamp() }));
+      emit({ kind: 'update', date, scope: patch.kind === 'body' ? 'symptoms' : patch.kind });
+    }
   }
 
   // ---------------- 共有 ----------------
@@ -372,6 +392,24 @@ export class FirestoreRepository implements Repository {
     }
   }
 
+  // ---------------- プッシュ通知の購読 ----------------
+  async savePushSubscription(uid: string, id: string, sub: { endpoint: string; p256dh: string; auth: string; tz: string }): Promise<void> {
+    requireOnline('プッシュ通知の設定');
+    try {
+      await setDoc(doc(this.db, 'users', uid, 'push', id), { ...sub, updatedAt: serverTimestamp() });
+    } catch (e) {
+      throw toAppError(e, 'プッシュ通知を設定できませんでした。');
+    }
+  }
+
+  async deletePushSubscription(uid: string, id: string): Promise<void> {
+    try {
+      await deleteDoc(doc(this.db, 'users', uid, 'push', id));
+    } catch (e) {
+      throw toAppError(e);
+    }
+  }
+
   // ---------------- 削除 ----------------
   private async deleteCollection(path: string[]): Promise<void> {
     const [first, ...rest] = path;
@@ -414,6 +452,7 @@ export class FirestoreRepository implements Repository {
       const invites = await getDocs(query(collection(this.db, 'invites'), where('ownerUid', '==', uid)));
       for (const d of invites.docs) await deleteDoc(d.ref);
       await this.deleteAllRecords(uid);
+      await this.deleteCollection(['users', uid, 'push']);
       await deleteDoc(doc(this.db, 'users', uid));
       this.knownProfiles.delete(uid);
     } catch (e) {

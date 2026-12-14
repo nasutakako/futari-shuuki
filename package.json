@@ -9,9 +9,11 @@
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run tests/unit",
-    "test:rules": "firebase emulators:exec --only firestore --project demo-futari \"vitest run tests/rules\"",
+    "test:rules": "firebase emulators:exec --only firestore --project demo-futari \"vitest run tests/rules tests/worker\"",
     "test:e2e": "firebase emulators:exec --only auth,firestore --project demo-futari \"playwright test\"",
-    "emulators": "firebase emulators:start --only auth,firestore --project demo-futari"
+    "emulators": "firebase emulators:start --only auth,firestore --project demo-futari",
+    "push:keys": "node scripts/generate-vapid-keys.mjs",
+    "push:deploy": "cd worker && wrangler deploy"
   },
   "dependencies": {
     "firebase": "^13.5.0",
@@ -21,15 +23,18 @@
     "react-router-dom": "^7.18.7"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261211.1",
     "@firebase/rules-unit-testing": "^6.0.0",
     "@playwright/test": "^1.63.0",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "firebase-tools": "^15.39.0",
+    "http_ece": "^1.2.2",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
     "vite-plugin-pwa": "^2.0.0",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wrangler": "^4.173.1"
   }
 }

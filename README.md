@@ -23,6 +23,7 @@
 - パートナー連携: 招待コード（12文字・24時間・1回限り）→ 相手が申請 → 本人が共有項目を選んで承認。いつでもどちらからでも解除
 - 共有項目の選択: 生理日・予測／経血量・症状／気分・食欲／メモ（項目ごとにサーバー側で強制）
 - 通知: 予定日3日前・前日・生理開始・終了・パートナーの体調更新を個別に ON/OFF。アプリ内通知（ベル＋トースト）と端末通知。プライバシーモード（ロック画面に具体的な内容を出さない）
+- プッシュ通知: Cloudflare Workers（無料プラン）の送信サーバーで、アプリを閉じていても届く（任意・[docs/PUSH_SETUP.md](docs/PUSH_SETUP.md)）
 - ダークモード、iPhone セーフエリア、オフライン記録（再接続時に同期）
 - 記録データの全削除・アカウント削除、プライバシーポリシー・利用規約
 
@@ -38,7 +39,7 @@ npm run build          # dist/ に出力
 
 ```bash
 npm test               # 生理予測ロジック・招待コードのユニットテスト（Vitest）
-npm run test:rules     # Firestore Security Rules のテスト（Firestore エミュレータ・要 Java）
+npm run test:rules     # Security Rules とプッシュ通知サーバーのテスト（Firestore エミュレータ・要 Java）
 npm run test:e2e       # E2E（デモモード ＋ Auth/Firestore エミュレータでの 2 ユーザー連携フロー）
 ```
 
@@ -48,6 +49,7 @@ E2E では、招待 → 申請 → 承認 → 共有表示 → 共有項目の�
 
 - [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md) — Firebase の設定手順
 - [docs/DEPLOY.md](docs/DEPLOY.md) — GitHub Pages への公開手順
+- [docs/PUSH_SETUP.md](docs/PUSH_SETUP.md) — プッシュ通知（Cloudflare Workers）の設定手順
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — 技術構成・データベース設計・セキュリティ設計
 - プライバシーポリシー・利用規約はアプリ内（`#/privacy`, `#/terms`）。ソースは `src/pages/Legal.tsx`
 
