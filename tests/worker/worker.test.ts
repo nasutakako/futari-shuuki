@@ -196,6 +196,13 @@ describe('HTTP', () => {
   const post = (headers: Record<string, string>, body: unknown = { kind: 'start', scopes: ['periods'] }) =>
     new Request('https://push.example.workers.dev/notify', { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
 
+  it('/health で設定漏れがわかる（値は返さない）', async () => {
+    const ok = await handleRequest(new Request('https://x.workers.dev/health'), env);
+    expect(await ok.json()).toEqual({ ok: true, missing: [] });
+    const bad = await handleRequest(new Request('https://x.workers.dev/health'), { ...env, VAPID_PRIVATE_KEY: '', FIRESTORE_EMULATOR_HOST: undefined });
+    expect(await bad.json()).toEqual({ ok: false, missing: ['VAPID_PRIVATE_KEY', 'GOOGLE_SERVICE_ACCOUNT'] });
+  });
+
   it('トークンなし・不正トークンは 401', async () => {
     expect((await handleRequest(post({ Origin: 'https://app.example.com' }), env, { verify })).status).toBe(401);
     expect((await handleRequest(post({ Origin: 'https://app.example.com', Authorization: 'Bearer x' }), env, { verify })).status).toBe(401);

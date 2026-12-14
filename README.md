@@ -47,6 +47,7 @@ E2E では、招待 → 申請 → 承認 → 共有表示 → 共有項目の�
 
 ## ドキュメント
 
+- [docs/SETUP_GUIDE.md](docs/SETUP_GUIDE.md) — **公開までの手順（iPhone だけでできる版）**
 - [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md) — Firebase の設定手順
 - [docs/DEPLOY.md](docs/DEPLOY.md) — GitHub Pages への公開手順
 - [docs/PUSH_SETUP.md](docs/PUSH_SETUP.md) — プッシュ通知（Cloudflare Workers）の設定手順

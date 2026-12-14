@@ -3,6 +3,9 @@
 アプリを閉じていても通知を届けるための送信サーバーを、Cloudflare Workers の無料プランで動かします。
 Firebase は無料の Spark プランのままで利用できます（Cloud Functions は使いません）。
 
+> **iPhone だけで設定する場合は [SETUP_GUIDE.md](SETUP_GUIDE.md) の「段階 3」を見てください。**
+> このページはパソコン（コマンド）で設定する場合の手順です。
+
 設定しなくてもアプリは動きます。その場合の通知は、アプリ内（ベル）と、アプリを開いている間の端末通知だけです。
 
 ## できること
@@ -40,7 +43,8 @@ https://dash.cloudflare.com/sign-up から無料で作成できます（クレ�
 
 ## 4. 送信サーバーを公開する
 
-`worker/wrangler.toml` の `[vars]` を書き換えます。
+変数はすべて Cloudflare のダッシュボード（Worker の「設定 → 変数とシークレット」）で登録します。
+`wrangler.toml` には `keep_vars = true` を指定しているため、デプロイしても上書きされません。
 
 | 項目 | 値 |
 | --- | --- |
@@ -50,18 +54,18 @@ https://dash.cloudflare.com/sign-up から無料で作成できます（クレ�
 | VAPID_SUBJECT | 連絡先（例 `mailto:you@example.com`） |
 | REMINDER_HOUR | 予定日の通知を送る時刻（現地時刻・既定 9） |
 
-続けて、ログインと秘密情報の登録、公開を行います。
+テキストの変数は上の表のものを登録し、秘密情報はシークレットとして登録します。
 
 ```bash
 cd worker
 npx wrangler login
+npx wrangler deploy                               # 初回の公開
 npx wrangler secret put VAPID_PRIVATE_KEY        # 手順 1 の秘密鍵を貼り付け
 npx wrangler secret put GOOGLE_SERVICE_ACCOUNT < /path/to/service-account.json
-npx wrangler deploy
 ```
 
 表示された URL（例 `https://futari-push.<アカウント名>.workers.dev`）を控えます。
-`https://…workers.dev/health` を開いて `{"ok":true}` と表示されれば動いています。
+`https://…workers.dev/health` を開いて `{"ok":true,"missing":[]}` と表示されれば設定完了です（足りない設定があれば `missing` に名前が出ます）。
 
 ## 5. アプリに設定してビルドする
 

@@ -53,6 +53,25 @@ function json(body: unknown, status: number, headers: Record<string, string>): R
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers } });
 }
 
+/** 未設定・形式誤りの設定名を返す */
+export function missingSettings(env: Env): string[] {
+  const missing: string[] = [];
+  if (!env.FIREBASE_PROJECT_ID) missing.push('FIREBASE_PROJECT_ID');
+  if (!env.ALLOWED_ORIGINS || !/^https:\/\/[^/]+$/.test(env.ALLOWED_ORIGINS.split(',')[0].trim())) missing.push('ALLOWED_ORIGINS');
+  if (!env.VAPID_PUBLIC_KEY || env.VAPID_PUBLIC_KEY.length < 80) missing.push('VAPID_PUBLIC_KEY');
+  if (!env.VAPID_SUBJECT || !/^(mailto:|https:)/.test(env.VAPID_SUBJECT)) missing.push('VAPID_SUBJECT');
+  if (!env.VAPID_PRIVATE_KEY) missing.push('VAPID_PRIVATE_KEY');
+  if (!env.FIRESTORE_EMULATOR_HOST) {
+    try {
+      const sa = JSON.parse(env.GOOGLE_SERVICE_ACCOUNT ?? '') as { client_email?: string; private_key?: string };
+      if (!sa.client_email || !sa.private_key) missing.push('GOOGLE_SERVICE_ACCOUNT');
+    } catch {
+      missing.push('GOOGLE_SERVICE_ACCOUNT');
+    }
+  }
+  return missing;
+}
+
 const KINDS: EventKind[] = ['start', 'end', 'update'];
 const SCOPES: Scope[] = ['periods', 'symptoms', 'mood', 'memo'];
 
@@ -66,7 +85,11 @@ export async function handleRequest(
   const ch = cors(origin, env);
 
   if (req.method === 'OPTIONS') return new Response(null, { status: ch['Access-Control-Allow-Origin'] ? 204 : 403, headers: ch });
-  if (url.pathname === '/health' && req.method === 'GET') return json({ ok: true }, 200, ch);
+  if (url.pathname === '/health' && req.method === 'GET') {
+    // 設定漏れの確認用（値そのものは返さない）
+    const missing = missingSettings(env);
+    return json({ ok: missing.length === 0, missing }, 200, ch);
+  }
   if (url.pathname !== '/notify' || req.method !== 'POST') return json({ error: 'not found' }, 404, ch);
   // ブラウザからの呼び出しは許可した Origin のみ
   if (origin && !ch['Access-Control-Allow-Origin']) return json({ error: 'forbidden' }, 403, {});
@@ -74,6 +97,8 @@ export async function handleRequest(
   const auth = req.headers.get('Authorization') ?? '';
   const token = /^Bearer (.+)$/.exec(auth)?.[1];
   if (!token) return json({ error: 'unauthorized' }, 401, ch);
+
+  if (missingSettings(env).length) return json({ error: 'not configured' }, 503, ch);
 
   let uid: string;
   try {

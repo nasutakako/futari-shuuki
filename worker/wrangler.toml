@@ -1,22 +1,17 @@
 # ふたり周期 プッシュ通知サーバー（Cloudflare Workers 無料プラン）
 # 手順: docs/PUSH_SETUP.md
+# 変数・シークレットは Cloudflare のダッシュボードで設定する（keep_vars によりデプロイで上書きされない）
 name = "futari-push"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
 workers_dev = true
 send_metrics = false
+keep_vars = true
 
-# 毎時0分に実行（各ユーザーの現地時刻が REMINDER_HOUR のときだけ通知）
+# 毎時0分に実行（各ユーザーの現地時刻が REMINDER_HOUR（既定9）のときだけ通知）
 [triggers]
 crons = ["0 * * * *"]
 
-[vars]
-FIREBASE_PROJECT_ID = "your-firebase-project-id"
-ALLOWED_ORIGINS = "https://your-name.github.io"
-VAPID_PUBLIC_KEY = "npm run push:keys で生成した公開鍵"
-VAPID_SUBJECT = "mailto:you@example.com"
-REMINDER_HOUR = "9"
-
-# 以下は wrangler secret put で登録する（このファイルには書かない）
-# VAPID_PRIVATE_KEY
-# GOOGLE_SERVICE_ACCOUNT
+# ダッシュボードの「設定 → 変数とシークレット」で登録するもの
+#   テキスト:   FIREBASE_PROJECT_ID, ALLOWED_ORIGINS, VAPID_PUBLIC_KEY, VAPID_SUBJECT, (任意) REMINDER_HOUR
+#   シークレット: VAPID_PRIVATE_KEY, GOOGLE_SERVICE_ACCOUNT

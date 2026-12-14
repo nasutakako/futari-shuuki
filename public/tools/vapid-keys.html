@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'" />
+    <title>プッシュ通知の鍵を作る</title>
+    <style>
+      body { font-family: -apple-system, 'Hiragino Sans', sans-serif; background: #f6f3ee; color: #2b2926; margin: 0; padding: 24px 16px; line-height: 1.6; }
+      main { max-width: 520px; margin: 0 auto; }
+      h1 { font-size: 20px; }
+      .box { background: #fffdfa; border: 1px solid #e5e0d8; border-radius: 16px; padding: 14px; margin: 12px 0; }
+      label { font-size: 13px; font-weight: 600; color: #77726b; }
+      textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, Menlo, monospace; font-size: 13px; border: 1px solid #e5e0d8; border-radius: 10px; padding: 8px; height: 76px; }
+      button { font: inherit; font-weight: 600; border: none; border-radius: 12px; padding: 10px 16px; background: #b97f80; color: #fff; margin-top: 6px; }
+      .warn { color: #a25a55; font-size: 13px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>プッシュ通知の鍵（VAPID）を作る</h1>
+      <p>鍵はこの端末の中だけで作られ、どこにも送信されません。ページを閉じると消えるので、すぐに Cloudflare に登録してください。</p>
+      <button id="gen" type="button">鍵を作る</button>
+      <div id="out" hidden>
+        <div class="box">
+          <label for="pub">公開鍵 → VAPID_PUBLIC_KEY（Cloudflare と GitHub の両方に登録）</label>
+          <textarea id="pub" readonly></textarea>
+          <button type="button" data-copy="pub">コピー</button>
+        </div>
+        <div class="box">
+          <label for="priv">秘密鍵 → VAPID_PRIVATE_KEY（Cloudflare の「シークレット」にだけ登録）</label>
+          <textarea id="priv" readonly></textarea>
+          <button type="button" data-copy="priv">コピー</button>
+          <p class="warn">秘密鍵は人に見せたり、チャットやメモに貼ったりしないでください。</p>
+        </div>
+      </div>
+    </main>
+    <script src="vapid-keys.js"></script>
+  </body>
+</html>
