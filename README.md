@@ -5,7 +5,7 @@
 
 - スマートフォン最優先（iPhone / Android）・PWA（ホーム画面に追加して利用）
 - Firebase Authentication + Cloud Firestore（Spark 無料プランで動作）
-- Cloudflare Pages（無料・非公開リポジトリ可）または GitHub Pages で公開可能。将来 Capacitor でネイティブアプリ化できる構成
+- GitHub Pages（https://nasutakako.github.io/keiba-ai/）で公開。非公開リポジトリなら Cloudflare Pages も可。将来 Capacitor でネイティブアプリ化できる構成
 
 ## 動作モード
 

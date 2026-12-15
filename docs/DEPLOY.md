@@ -1,7 +1,4 @@
-> **注意**: GitHub Pages は無料プランでは公開リポジトリでのみ利用できます。非公開リポジトリのまま公開する場合は
-> [SETUP_GUIDE.md](SETUP_GUIDE.md) の Cloudflare Pages の手順を使ってください（推奨）。
-> 以下は、リポジトリを公開して GitHub Pages を使う場合の参考手順です。GitHub Pages 用のワークフローは削除済みのため、
-> `actions/upload-pages-artifact` と `actions/deploy-pages` を使うジョブを追加する必要があります。
+> iPhone だけで進める場合は [SETUP_GUIDE.md](SETUP_GUIDE.md) を使ってください。GitHub Pages は無料プランでは公開リポジトリでのみ利用できます。
 
 # GitHub Pages への公開手順
 

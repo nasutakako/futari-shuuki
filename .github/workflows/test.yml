@@ -1,9 +1,9 @@
 name: Test
 
-# 公開は Cloudflare Pages が GitHub から自動で行う（docs/SETUP_GUIDE.md）。
-# ここではテストだけを実行する。
+# main 以外のブランチでテストだけ実行する（main は deploy.yml）。
 on:
   push:
+    branches-ignore: [main]
   workflow_dispatch:
 
 permissions:
