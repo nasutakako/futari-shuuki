@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import { readFileSync } from 'node:fs';
@@ -8,19 +8,24 @@ const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 
 // GitHub Pages のプロジェクトページ（https://<user>.github.io/<repo>/）では BASE_PATH=/<repo>/ を指定する
 const base = process.env.BASE_PATH ?? '/';
 
-// エミュレータ利用時のみ、CSP にローカルのエミュレータ接続先を追加する
-const useEmulators = process.env.VITE_USE_FIREBASE_EMULATORS === 'true';
 const emulatorCsp = 'http://127.0.0.1:9099 http://127.0.0.1:8080 ws://127.0.0.1:8080';
-// プッシュ通知サーバー（Cloudflare Workers）の接続先
-let pushOrigin = '';
-try {
-  if (process.env.VITE_PUSH_API_URL) pushOrigin = new URL(process.env.VITE_PUSH_API_URL).origin;
-} catch {
-  pushOrigin = '';
-}
-const extraConnect = [useEmulators ? emulatorCsp : '', pushOrigin].filter(Boolean).join(' ');
 
-export default defineConfig({
+/** CSP の connect-src に追加する接続先（.env.* ファイルの値も含めて判定する） */
+function extraConnectFor(mode: string): string {
+  const env = { ...loadEnv(mode, process.cwd(), 'VITE_'), ...process.env };
+  // エミュレータ利用時のみ、ローカルのエミュレータ接続先を追加する
+  const useEmulators = env.VITE_USE_FIREBASE_EMULATORS === 'true';
+  // プッシュ通知サーバー（Cloudflare Workers）の接続先
+  let pushOrigin = '';
+  try {
+    if (env.VITE_PUSH_API_URL) pushOrigin = new URL(env.VITE_PUSH_API_URL).origin;
+  } catch {
+    pushOrigin = '';
+  }
+  return [useEmulators ? emulatorCsp : '', pushOrigin].filter(Boolean).join(' ');
+}
+
+export default defineConfig(({ mode }) => ({
   base,
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
@@ -32,7 +37,7 @@ export default defineConfig({
   plugins: [
     {
       name: 'csp-emulator-hosts',
-      transformIndexHtml: (html) => html.replace('__CSP_EXTRA_CONNECT__', extraConnect),
+      transformIndexHtml: (html) => html.replace('__CSP_EXTRA_CONNECT__', extraConnectFor(mode)),
     },
     react(),
     VitePWA({
@@ -68,4 +73,4 @@ export default defineConfig({
       },
     }),
   ],
-});
+}));
