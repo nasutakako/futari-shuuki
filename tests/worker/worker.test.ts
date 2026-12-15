@@ -166,6 +166,29 @@ describe('runReminders', () => {
     await addDevice(PARTNER, 'p1');
     expect((await runReminders(deps(NOW), 9)).sent).toBe(0);
   });
+
+  it('排卵予測日の3日前・当日は ON にした人にだけ届く（既定は OFF）', async () => {
+    await seedUsers({ partnerPrefs: { privacyMode: false, notify: { ovulation3: true } } });
+    await db.set(`users/${OWNER}/meta/cycle`, { cycleLength: 28, periodLength: 5 });
+    // 次回予定日 = 12/3 + 28日 = 12/31、排卵予測日 = 12/17（3日後）
+    await db.set(`users/${OWNER}/periods/a`, { start: '2026-12-03', end: '2026-12-07' });
+    await addDevice(OWNER, 'o1');
+    await addDevice(PARTNER, 'p1');
+    expect((await runReminders(deps(NOW), 9)).sent).toBe(1);
+    expect(received[0].endpoint).toMatch(/p1$/);
+    expect(received[0].message.title).toBe('みさきさんの排卵予測日の3日前です');
+    expect(received[0].message.body).toContain('避妊・妊娠の判断には使えません');
+  });
+
+  it('排卵予測日の当日に届く', async () => {
+    await seedUsers({ partnerPrefs: { privacyMode: false, notify: { ovulation: true } } });
+    await db.set(`users/${OWNER}/meta/cycle`, { cycleLength: 28, periodLength: 5 });
+    // 次回予定日 = 11/30 + 28日 = 12/28、排卵予測日 = 12/14（今日）
+    await db.set(`users/${OWNER}/periods/a`, { start: '2026-11-30', end: '2026-12-04' });
+    await addDevice(PARTNER, 'p1');
+    expect((await runReminders(deps(NOW), 9)).sent).toBe(1);
+    expect(received[0].message.title).toBe('今日はみさきさんの排卵予測日です');
+  });
 });
 
 describe('cleanupState', () => {

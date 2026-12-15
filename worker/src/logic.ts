@@ -1,12 +1,14 @@
 /**
  * 通知の判定ロジック
  * - notifyEvent: 記録者の操作（生理開始・終了・体調更新）を承認済みパートナーへ通知
- * - runReminders: 生理予定日の3日前・前日のリマインド（定期実行）
+ * - runReminders: 生理予定日の3日前・前日、排卵予測日の3日前・当日のリマインド（定期実行）
  *
  * 共有設定（scopes）・相手の通知設定・プライバシーモードをサーバー側で確認してから送る。
  * 通知本文には具体的な記録内容（症状・メモ等）を含めない。
  */
 import { computeStatus, clampSettings, DEFAULT_SETTINGS, type PeriodRecord } from '../../src/lib/cycle';
+import { diffDays } from '../../src/lib/date';
+import { DEFAULT_NOTIFY } from '../../src/data/types';
 import type { FirestoreClient, Doc } from './firestore';
 import { sendPush, type PushMessage, type VapidKeys } from './webpush';
 
@@ -23,7 +25,7 @@ export interface Deps {
 const GENERIC: Omit<PushMessage, 'tag'> = { title: 'ふたり周期', body: '新しいお知らせがあります' };
 /** 同じ種類の通知の最短間隔 */
 const THROTTLE_MS: Record<EventKind, number> = { start: 10 * 60_000, end: 10 * 60_000, update: 30 * 60_000 };
-const PREF_KEY: Record<EventKind, string> = { start: 'start', end: 'end', update: 'partnerUpdate' };
+const PREF_KEY: Record<EventKind, keyof typeof DEFAULT_NOTIFY> = { start: 'start', end: 'end', update: 'partnerUpdate' };
 
 function bool(v: unknown, fallback: boolean): boolean {
   return typeof v === 'boolean' ? v : fallback;
@@ -34,7 +36,7 @@ function prefs(user: Doc | null) {
   return {
     role: user?.data.role,
     privacyMode: bool(user?.data.privacyMode, true),
-    notify: (k: string) => bool(notify[k], true),
+    notify: (k: keyof typeof DEFAULT_NOTIFY) => bool(notify[k], DEFAULT_NOTIFY[k]),
   };
 }
 
@@ -131,7 +133,7 @@ export async function runReminders(deps: Deps, reminderHour: number): Promise<{ 
     try {
       const userDoc = await deps.db.get(`users/${uid}`);
       const p = prefs(userDoc);
-      if (!p.notify('before3') && !p.notify('before1')) continue;
+      if (!(['before3', 'before1', 'ovulation3', 'ovulation'] as const).some((k) => p.notify(k))) continue;
 
       // 表示対象: 記録者は自分、パートナーは承認済みで生理日の共有がある相手
       let subjectUid: string | null = null;
@@ -156,7 +158,17 @@ export async function runReminders(deps: Deps, reminderHour: number): Promise<{ 
       const status = computeStatus(periods, settings, local.date);
       if (!status.nextStart || status.currentPeriod || status.daysUntilNext === null) continue;
 
-      const which = status.daysUntilNext === 3 && p.notify('before3') ? 3 : status.daysUntilNext === 1 && p.notify('before1') ? 1 : 0;
+      const untilOv = status.ovulation ? diffDays(local.date, status.ovulation) : null;
+      const which =
+        status.daysUntilNext === 3 && p.notify('before3')
+          ? 'before3'
+          : status.daysUntilNext === 1 && p.notify('before1')
+            ? 'before1'
+            : untilOv === 3 && p.notify('ovulation3')
+              ? 'ovulation3'
+              : untilOv === 0 && p.notify('ovulation')
+                ? 'ovulation'
+                : null;
       if (!which) continue;
 
       // 1 日 1 回まで
@@ -169,7 +181,12 @@ export async function runReminders(deps: Deps, reminderHour: number): Promise<{ 
       const who = subjectUid === uid ? '' : `${subjectName || 'パートナー'}さんの`;
       const msg = p.privacyMode
         ? GENERIC
-        : { title: `${who}生理予定日の${which === 3 ? '3日前' : '前日'}です`, body: '予定日はあくまで目安です。' };
+        : which === 'before3' || which === 'before1'
+          ? { title: `${who}生理予定日の${which === 'before3' ? '3日前' : '前日'}です`, body: '予定日はあくまで目安です。' }
+          : {
+              title: which === 'ovulation3' ? `${who}排卵予測日の3日前です` : `今日は${who}排卵予測日です`,
+              body: '予測は目安です。避妊・妊娠の判断には使えません。',
+            };
       sent += await sendToUser(deps, uid, { ...msg, tag: p.privacyMode ? 'futari' : 'futari-reminder' });
     } catch {
       // 1 ユーザーの失敗で全体を止めない（内容はログに出さない）

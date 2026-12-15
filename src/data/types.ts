@@ -8,6 +8,10 @@ export type ThemePref = 'system' | 'light' | 'dark';
 export interface NotifyPrefs {
   before3: boolean;
   before1: boolean;
+  /** 排卵予測日の3日前 */
+  ovulation3: boolean;
+  /** 排卵予測日当日 */
+  ovulation: boolean;
   start: boolean;
   end: boolean;
   partnerUpdate: boolean;
@@ -25,6 +29,8 @@ export interface Profile {
 export const DEFAULT_NOTIFY: NotifyPrefs = {
   before3: true,
   before1: true,
+  ovulation3: false,
+  ovulation: false,
   start: true,
   end: true,
   partnerUpdate: true,

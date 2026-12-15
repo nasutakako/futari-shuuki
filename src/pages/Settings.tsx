@@ -15,6 +15,8 @@ import { disablePush, enablePush } from '../lib/pushClient';
 const NOTIFY_ITEMS: { key: keyof NotifyPrefs; label: string; desc?: string; partnerOnly?: boolean }[] = [
   { key: 'before3', label: '生理予定日の3日前' },
   { key: 'before1', label: '生理予定日の前日' },
+  { key: 'ovulation3', label: '排卵予測日の3日前', desc: '予測は目安です（避妊・妊娠の判断には使えません）' },
+  { key: 'ovulation', label: '排卵予測日', desc: '予測は目安です（避妊・妊娠の判断には使えません）' },
   { key: 'start', label: '生理開始時', desc: 'パートナーが開始日を記録したとき', partnerOnly: true },
   { key: 'end', label: '生理終了時', desc: 'パートナーが終了日を記録したとき', partnerOnly: true },
   { key: 'partnerUpdate', label: 'パートナーの体調更新時', partnerOnly: true },

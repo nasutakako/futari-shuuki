@@ -51,7 +51,7 @@ service cloud.firestore {
     match /users/{uid} {
       function validNotify(n) {
         return n is map
-          && n.keys().hasOnly(['before3', 'before1', 'start', 'end', 'partnerUpdate'])
+          && n.keys().hasOnly(['before3', 'before1', 'ovulation3', 'ovulation', 'start', 'end', 'partnerUpdate'])
           && n.values().hasOnly([true, false]);
       }
       function validProfile(d) {

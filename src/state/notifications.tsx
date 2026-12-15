@@ -117,6 +117,16 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     if (status.daysUntilNext === 1 && profile.notify.before1) {
       push(`before1:${subject.uid}:${status.nextStart}`, `${who}生理予定日の前日です`, `予定日は${formatJa(status.nextStart)}頃です。`);
     }
+    if (status.ovulation) {
+      const untilOv = diffDays(status.today, status.ovulation);
+      const note = '予測は目安です。避妊・妊娠の判断には使えません。';
+      if (untilOv === 3 && profile.notify.ovulation3) {
+        push(`ovulation3:${subject.uid}:${status.ovulation}`, `${who}排卵予測日の3日前です`, `排卵予測日は${formatJa(status.ovulation)}頃です。${note}`);
+      }
+      if (untilOv === 0 && profile.notify.ovulation) {
+        push(`ovulation:${subject.uid}:${status.ovulation}`, `今日は${who}排卵予測日です`, note);
+      }
+    }
   }, [dataLoading, profile, subject, status, push, today]);
 
   // パートナー側: 相手の記録の変化を検知

@@ -110,7 +110,7 @@ function redeem(d: Firestore, overrides: Record<string, unknown> = {}) {
 describe('プロフィール', () => {
   const valid = () => ({
     role: 'recorder', displayName: 'A',
-    notify: { before3: true, before1: true, start: true, end: true, partnerUpdate: true },
+    notify: { before3: true, before1: true, ovulation3: false, ovulation: true, start: true, end: true, partnerUpdate: true },
     privacyMode: true, theme: 'system', createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
   });
   it('本人は作成・取得できる', async () => {
