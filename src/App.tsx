@@ -74,11 +74,20 @@ function Gate({ children }: { children: ReactNode }) {
 
 function ProfileGate({ children }: { children: ReactNode }) {
   const { profile, profileLoading, dataError } = useAppData();
+  const { signOut } = useAuth();
   if (profileLoading) return <LoadingScreen />;
   if (!profile && dataError) {
     return (
       <div className="page no-nav">
         <div className="banner banner-danger">{dataError.message}</div>
+        <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
+          <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>
+            再読み込み
+          </button>
+          <button type="button" className="btn btn-outline" onClick={() => void signOut()}>
+            ログアウト
+          </button>
+        </div>
       </div>
     );
   }
