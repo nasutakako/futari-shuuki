@@ -47,7 +47,6 @@ jobs:
           # リポジトリ名のサブパスで公開する（独自ドメインの場合は "/" に変更）
           BASE_PATH: /${{ github.event.repository.name }}/
           VITE_PUSH_API_URL: ${{ vars.VITE_PUSH_API_URL }}
-          VITE_VAPID_PUBLIC_KEY: ${{ vars.VITE_VAPID_PUBLIC_KEY }}
         run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:
