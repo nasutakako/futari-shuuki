@@ -38,7 +38,7 @@ export function makeDeps(env: Env, fetchImpl: typeof fetch = fetch): Deps {
 }
 
 function cors(origin: string | null, env: Env): Record<string, string> {
-  const allowed = env.ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean);
+  const allowed = (env.ALLOWED_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   if (!origin || !allowed.includes(origin)) return {};
   return {
     'Access-Control-Allow-Origin': origin,
@@ -132,6 +132,8 @@ export default {
     return handleRequest(req, env);
   },
   async scheduled(_event: unknown, env: Env, ctx: { waitUntil(p: Promise<unknown>): void }): Promise<void> {
+    // 設定が足りないうちは何もしない（例外で止めない）
+    if (missingSettings(env).length) return;
     const hour = Number(env.REMINDER_HOUR ?? '9');
     const deps = makeDeps(env);
     ctx.waitUntil(
