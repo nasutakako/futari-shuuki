@@ -6,7 +6,6 @@ import {
   deleteUser,
   onAuthStateChanged,
   reauthenticateWithCredential,
-  reauthenticateWithPopup,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -39,6 +38,8 @@ interface AuthValue {
   /** 再認証 → 全データ削除 → 認証アカウント削除 */
   deleteAccount(password?: string): Promise<void>;
 }
+
+const RECENT_LOGIN_MS = 4.5 * 60 * 1000;
 
 const AuthContext = createContext<AuthValue | null>(null);
 
@@ -138,16 +139,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const { auth } = getFirebase();
       const current = auth.currentUser;
       if (!current) throw toAppError({ code: 'auth/requires-recent-login' });
-      try {
-        // 削除前に再認証（第三者による端末操作での削除を防ぎ、deleteUser の要件も満たす）
-        if (current.providerData.some((p) => p.providerId === 'password')) {
+      // 削除前に本人確認（第三者による端末操作での削除を防ぎ、deleteUser の「直近のログイン」要件も満たす）
+      const isPassword = current.providerData.some((p) => p.providerId === 'password');
+      if (isPassword) {
+        try {
           if (!password) throw toAppError({ code: 'auth/invalid-credential' });
           await reauthenticateWithCredential(current, EmailAuthProvider.credential(current.email ?? '', password));
-        } else {
-          await reauthenticateWithPopup(current, new GoogleAuthProvider());
+        } catch (e) {
+          throw toAppError(e, '本人確認に失敗しました。');
         }
-      } catch (e) {
-        throw toAppError(e, '本人確認に失敗しました。');
+      } else {
+        // Google: iPhone の Safari ではポップアップでの再認証が戻ってこないことがあるため、
+        // 直近（5分以内）にログインしていることを本人確認とする。古ければログインし直してもらう。
+        const authTime = Date.parse((await current.getIdTokenResult()).authTime);
+        if (!(Date.now() - authTime < RECENT_LOGIN_MS)) {
+          throw toAppError({ code: 'auth/requires-recent-login' });
+        }
       }
       await disablePush(current.uid).catch(() => undefined);
       await repo.deleteAllUserData(current.uid);

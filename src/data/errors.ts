@@ -21,7 +21,7 @@ export function toAppError(e: unknown, fallback = 'エラーが発生しまし�
     'auth/email-already-in-use': 'このメールアドレスはすでに登録されています。',
     'auth/weak-password': 'パスワードは8文字以上で設定してください。',
     'auth/too-many-requests': '試行回数が多すぎます。しばらくしてから再度お試しください。',
-    'auth/requires-recent-login': '安全のため、もう一度ログインしてから操作してください。',
+    'auth/requires-recent-login': '安全のため、一度ログアウトしてもう一度ログインし、5分以内に操作してください。',
     'auth/operation-not-allowed': 'このログイン方法は現在利用できません。',
     'auth/unauthorized-domain': 'このドメインからのログインは許可されていません（Firebase の承認済みドメイン設定を確認してください）。',
   };
