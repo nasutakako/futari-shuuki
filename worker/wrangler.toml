@@ -1,6 +1,6 @@
 # ふたり周期 プッシュ通知サーバー（Cloudflare Workers 無料プラン）
 # 手順: docs/PUSH_SETUP.md
-# 変数・シークレットは Cloudflare のダッシュボードで設定する（keep_vars によりデプロイで上書きされない）
+# シークレットはデプロイで上書きされない（keep_vars）
 name = "futari-push"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
@@ -12,6 +12,15 @@ keep_vars = true
 [triggers]
 crons = ["0 * * * *"]
 
-# ダッシュボードの「設定 → 変数とシークレット」で登録するもの
-#   テキスト:   FIREBASE_PROJECT_ID, ALLOWED_ORIGINS, VAPID_PUBLIC_KEY, VAPID_SUBJECT, (任意) REMINDER_HOUR
-#   シークレット: VAPID_PRIVATE_KEY, GOOGLE_SERVICE_ACCOUNT
+# 公開して問題ない設定値（秘密ではない）
+[vars]
+FIREBASE_PROJECT_ID = "futari-shuki"
+ALLOWED_ORIGINS = "https://nasutakako.github.io"
+VAPID_PUBLIC_KEY = "BMa2wIAamoe9fOX9RnQNagUom__dt7duRQz-MwSUBpXrJkSy-kAgrH-wJxqL_jFJ_oJ0LLlBkXkNSbPTb2GXOK8"
+VAPID_SUBJECT = "https://nasutakako.github.io/futari-shuuki/"
+
+# シークレット（VAPID_PRIVATE_KEY, GOOGLE_SERVICE_ACCOUNT）は次のどちらかで登録する
+#   - ダッシュボードの「設定 → 変数とシークレット」（実行時）
+#   - 「設定 → ビルド → 変数とシークレット」に登録すると、ビルド時に下の build.command が実行時へ登録する
+[build]
+command = "node scripts/sync-secrets.mjs"
