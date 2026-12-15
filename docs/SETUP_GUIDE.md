@@ -10,7 +10,7 @@
 
 プッシュ通知が不要なら、段階 2 まででアプリは使えます。
 
-公開URL: **https://nasutakako.github.io/keiba-ai/**
+公開URL: **https://nasutakako.github.io/futari-shuuki/**
 
 > GitHub Pages は、無料プランでは**公開（public）リポジトリでしか使えません**。
 > 非公開のまま公開したい場合は、末尾の「付録: Cloudflare Pages で公開する」を使ってください。
@@ -59,7 +59,7 @@ GitHub の設定画面はアプリ版では開けないので、**Safari で git
    - 5 分ほどで全部に緑のチェックが付けば公開完了
 5. Firebase に戻り「Authentication → 設定 → 承認済みドメイン」→「ドメインの追加」で
    `nasutakako.github.io` を追加
-6. https://nasutakako.github.io/keiba-ai/ を Safari で開き、共有ボタン →「ホーム画面に追加」→
+6. https://nasutakako.github.io/futari-shuuki/ を Safari で開き、共有ボタン →「ホーム画面に追加」→
    ホーム画面から開いてログインできれば完了
 
 以降は `main` ブランチが更新されるたびに自動で公開されます。Variables を変えたときは手順 4 をもう一度実行します。
@@ -68,7 +68,7 @@ GitHub の設定画面はアプリ版では開けないので、**Safari で git
 
 ### 3-1. 鍵を作る
 
-公開したアプリの `https://nasutakako.github.io/keiba-ai/tools/vapid-keys.html` を開き「鍵を作る」。
+公開したアプリの `https://nasutakako.github.io/futari-shuuki/tools/vapid-keys.html` を開き「鍵を作る」。
 公開鍵と秘密鍵が表示されます（端末内で作られ、どこにも送信されません）。**このページは開いたまま**次へ進んでください。
 
 ### 3-2. Firestore を読むためのアカウントを作る
@@ -96,7 +96,7 @@ GitHub の設定画面はアプリ版では開けないので、**Safari で git
    | 種類 | 名前 | 値 |
    | --- | --- | --- |
    | テキスト | FIREBASE_PROJECT_ID | 段階 1 の projectId |
-   | テキスト | ALLOWED_ORIGINS | `https://nasutakako.github.io`（`/keiba-ai` や最後の / は付けない） |
+   | テキスト | ALLOWED_ORIGINS | `https://nasutakako.github.io`（`/futari-shuuki` や最後の / は付けない） |
    | テキスト | VAPID_PUBLIC_KEY | 3-1 の公開鍵 |
    | テキスト | VAPID_SUBJECT | `mailto:あなたのメールアドレス` |
    | シークレット | VAPID_PRIVATE_KEY | 3-1 の秘密鍵 |
