@@ -49,7 +49,7 @@ https://dash.cloudflare.com/sign-up から無料で作成できます（クレ�
 | 項目 | 値 |
 | --- | --- |
 | FIREBASE_PROJECT_ID | Firebase のプロジェクト ID |
-| ALLOWED_ORIGINS | アプリの URL の Origin（例 `https://your-name.github.io`）。パスは不要 |
+| ALLOWED_ORIGINS | アプリの URL の Origin（例 `https://futari-shuki.pages.dev`）。パスは不要 |
 | VAPID_PUBLIC_KEY | 手順 1 の公開鍵 |
 | VAPID_SUBJECT | 連絡先（例 `mailto:you@example.com`） |
 | REMINDER_HOUR | 予定日の通知を送る時刻（現地時刻・既定 9） |
@@ -69,7 +69,7 @@ npx wrangler secret put GOOGLE_SERVICE_ACCOUNT < /path/to/service-account.json
 
 ## 5. アプリに設定してビルドする
 
-GitHub の **Settings → Secrets and variables → Actions → Variables** に追加し、`main` に push して公開し直します。
+Cloudflare Pages の「設定 → 環境変数」（GitHub Pages の場合は Actions の Variables）に追加し、再デプロイします。
 
 - `VITE_PUSH_API_URL` … 手順 4 の URL
 - `VITE_VAPID_PUBLIC_KEY` … 手順 1 の公開鍵
