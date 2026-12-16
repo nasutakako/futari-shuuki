@@ -45,8 +45,8 @@ export default defineConfig(({ mode }) => ({
       injectRegister: 'auto',
       includeAssets: ['icons/*.png', 'icons/*.svg'],
       manifest: {
-        name: 'ふたり周期',
-        short_name: 'ふたり周期',
+        name: 'ルナリズム',
+        short_name: 'ルナリズム',
         description: 'カップルで生理周期と体調をやさしく共有するアプリ',
         lang: 'ja',
         start_url: '.',

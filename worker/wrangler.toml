@@ -1,4 +1,4 @@
-# ふたり周期 プッシュ通知サーバー（Cloudflare Workers 無料プラン）
+# ルナリズム プッシュ通知サーバー（Cloudflare Workers 無料プラン）
 # 手順: docs/PUSH_SETUP.md
 # シークレットはデプロイで上書きされない（keep_vars）
 name = "futari-push"

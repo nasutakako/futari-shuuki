@@ -93,7 +93,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
         const privacy = profile?.privacyMode ?? true;
         navigator.serviceWorker.ready
           .then((reg) =>
-            reg.showNotification(privacy ? 'ふたり周期' : title, {
+            reg.showNotification(privacy ? 'ルナリズム' : title, {
               body: privacy ? '新しいお知らせがあります' : body,
               tag: privacy ? 'futari' : key,
               icon: `${import.meta.env.BASE_URL}icons/icon-192.png`,

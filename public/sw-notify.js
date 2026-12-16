@@ -2,7 +2,7 @@
  * 通知本文は送信サーバー側でプライバシー設定に従って作成済み（プライバシーモードでは汎用文言のみ）。
  */
 self.addEventListener('push', (event) => {
-  let data = { title: 'ふたり周期', body: '新しいお知らせがあります', tag: 'futari' };
+  let data = { title: 'ルナリズム', body: '新しいお知らせがあります', tag: 'futari' };
   try {
     if (event.data) {
       const d = event.data.json();

@@ -116,7 +116,7 @@ export function HomePage() {
   const header = (
     <PageHeader
       title={formatJa(today)}
-      sub={isPartner && subject ? `${subject.name || 'パートナー'}さんの周期` : 'ふたり周期'}
+      sub={isPartner && subject ? `${subject.name || 'パートナー'}さんの周期` : 'ルナリズム'}
       right={
         <Link to="/notifications" className="icon-btn" aria-label={`お知らせ${unread ? `（未読${unread}件）` : ''}`}>
           <Bell aria-hidden />

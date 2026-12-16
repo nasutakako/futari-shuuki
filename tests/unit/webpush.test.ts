@@ -25,7 +25,7 @@ function makeVapid() {
 describe('Web Push', () => {
   it('RFC 8291 で暗号化したペイロードを独立実装（http_ece）で復号できる', async () => {
     const s = makeSubscriber();
-    const msg = JSON.stringify({ title: 'ふたり周期', body: '新しいお知らせがあります', tag: 't' });
+    const msg = JSON.stringify({ title: 'ルナリズム', body: '新しいお知らせがあります', tag: 't' });
     const body = await encryptPayload(s.keys, new TextEncoder().encode(msg));
     const plain = ece.decrypt(Buffer.from(body), { version: 'aes128gcm', privateKey: s.ecdh, authSecret: s.auth });
     expect(plain.toString('utf8')).toBe(msg);

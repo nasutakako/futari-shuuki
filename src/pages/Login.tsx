@@ -53,7 +53,7 @@ export function LoginPage() {
       <OfflineBanner />
       <div className="brand">
         <img src={`${import.meta.env.BASE_URL}icons/icon-192.png`} alt="" />
-        <h1>ふたり周期</h1>
+        <h1>ルナリズム</h1>
         <p className="muted" style={{ margin: 0 }}>
           ふたりで、からだのリズムをやさしく共有。
         </p>

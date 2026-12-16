@@ -1,5 +1,5 @@
 /**
- * ふたり周期 プッシュ通知サーバー（Cloudflare Workers 無料プラン）
+ * ルナリズム プッシュ通知サーバー（Cloudflare Workers 無料プラン）
  *
  * POST /notify  … アプリが記録した直後に呼ぶ。Firebase ID トークンで本人確認し、パートナーへ通知
  * GET  /health  … 動作確認

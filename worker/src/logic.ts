@@ -22,7 +22,7 @@ export interface Deps {
   now?: () => number;
 }
 
-const GENERIC: Omit<PushMessage, 'tag'> = { title: 'ふたり周期', body: '新しいお知らせがあります' };
+const GENERIC: Omit<PushMessage, 'tag'> = { title: 'ルナリズム', body: '新しいお知らせがあります' };
 /** 同じ種類の通知の最短間隔 */
 const THROTTLE_MS: Record<EventKind, number> = { start: 10 * 60_000, end: 10 * 60_000, update: 30 * 60_000 };
 const PREF_KEY: Record<EventKind, keyof typeof DEFAULT_NOTIFY> = { start: 'start', end: 'end', update: 'partnerUpdate' };

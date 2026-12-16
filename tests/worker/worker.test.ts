@@ -86,7 +86,7 @@ describe('notifyEvent', () => {
     const r = await notifyEvent(deps(), OWNER, 'start', ['periods']);
     expect(r.sent).toBe(2);
     expect(received.map((x) => x.endpoint).sort()).toEqual(['https://push.test/p1', 'https://push.test/p2']);
-    expect(received[0].message).toEqual({ title: 'ふたり周期', body: '新しいお知らせがあります', tag: 'futari' });
+    expect(received[0].message).toEqual({ title: 'ルナリズム', body: '新しいお知らせがあります', tag: 'futari' });
   });
 
   it('プライバシーモード OFF では内容がわかる文言', async () => {
@@ -153,7 +153,7 @@ describe('runReminders', () => {
     const p = received.find((x) => x.endpoint.endsWith('p1'))!;
     expect(p.message.title).toBe('みさきさんの生理予定日の3日前です');
     const o = received.find((x) => x.endpoint.endsWith('o1'))!;
-    expect(o.message.title).toBe('ふたり周期'); // 記録者はプライバシーモード（既定）
+    expect(o.message.title).toBe('ルナリズム'); // 記録者はプライバシーモード（既定）
 
     received = [];
     expect((await runReminders(deps(NOW + 60_000), 9)).sent).toBe(0);
