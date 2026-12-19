@@ -131,15 +131,18 @@ export async function handleRequest(
     const generate = opts.generate ?? (env.ANTHROPIC_API_KEY ? makeClaudeGenerate(env.ANTHROPIC_API_KEY) : undefined);
     try {
       if (route === 'GET /ai/consent') {
-        return json({ enabled: await getConsent(deps.db, uid), available: !!generate }, 200, ch);
+        return json({ ...(await getConsent(deps.db, uid)), available: !!generate }, 200, ch);
       }
       if (route === 'POST /ai/consent') {
-        if (typeof body.enabled !== 'boolean') return json({ error: 'bad request' }, 400, ch);
+        if (typeof body.enabled !== 'boolean' || (body.memo !== undefined && typeof body.memo !== 'boolean')) {
+          return json({ error: 'bad request' }, 400, ch);
+        }
         // 変更できるのは記録する人本人だけ
         const me = await deps.db.get(`users/${uid}`);
         if (me?.data.role !== 'recorder') return json({ error: 'forbidden' }, 403, ch);
-        await setConsent(deps.db, uid, body.enabled, deps.now?.() ?? Date.now());
-        return json({ enabled: body.enabled }, 200, ch);
+        const memo = body.enabled && body.memo === true;
+        await setConsent(deps.db, uid, body.enabled, deps.now?.() ?? Date.now(), memo);
+        return json({ enabled: body.enabled, memo }, 200, ch);
       }
       return json(await getInsight({ db: deps.db, generate, now: deps.now }, uid), 200, ch);
     } catch {

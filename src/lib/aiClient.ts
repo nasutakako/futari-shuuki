@@ -45,11 +45,18 @@ export function clearInsightCache() {
   cache.clear();
 }
 
-export function getAiConsent(): Promise<{ enabled: boolean; available: boolean }> {
+export interface AiConsent {
+  enabled: boolean;
+  /** メモも AI に使う */
+  memo: boolean;
+  available: boolean;
+}
+
+export function getAiConsent(): Promise<AiConsent> {
   return call('/ai/consent');
 }
 
-export async function setAiConsent(enabled: boolean): Promise<void> {
-  await call('/ai/consent', { method: 'POST', body: JSON.stringify({ enabled }) });
+export async function setAiConsent(enabled: boolean, memo = false): Promise<void> {
+  await call('/ai/consent', { method: 'POST', body: JSON.stringify({ enabled, memo }) });
   clearInsightCache();
 }
