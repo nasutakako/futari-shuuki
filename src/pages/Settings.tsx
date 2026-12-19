@@ -7,6 +7,7 @@ import { useNotifications } from '../state/notifications';
 import { OfflineBanner, useFeedback, useOnline } from '../components/feedback';
 import { Banner, Button, Card, ConfirmSheet, PageHeader, Segmented, Stepper, Switch } from '../components/ui';
 import { PartnerLinkSection, RecorderPartnerSection } from '../components/PartnerSection';
+import { AiConsentSection } from '../components/AiInsight';
 import { CYCLE_LIMITS, PERIOD_LIMITS } from '../lib/cycle';
 import type { NotifyPrefs, Profile, Role, ThemePref } from '../data';
 import { appMode, isPushConfigured } from '../config/firebase';
@@ -50,6 +51,13 @@ export function SettingsPage() {
         {isRecorder ? <RecorderPartnerSection /> : <PartnerLinkSection />}
 
         {isRecorder ? <CycleSection /> : null}
+
+        {isRecorder ? (
+          <>
+            <div className="section-label">AI分析</div>
+            <AiConsentSection />
+          </>
+        ) : null}
 
         <div className="section-label">通知</div>
         <NotificationSection />

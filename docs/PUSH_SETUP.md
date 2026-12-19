@@ -106,3 +106,14 @@ Cloudflare Pages の「設定 → 環境変数」（GitHub Pages の場合は Ac
 npm test             # 暗号化（独立実装で復号して確認）・VAPID 署名・ID トークン検証
 npm run test:rules   # Firestore エミュレータでの送信判定（共有範囲・設定・連続送信抑制・予定日通知）
 ```
+
+## 付録: AI 分析（任意）
+
+記録する人が設定で「AI分析」をオンにすると、送信サーバーが共有中の項目（体調・気分・周期の段階）を Anthropic の API（Claude Haiku 5.5）に送り、1日1回ヒントを作ります。名前・メール・メモ・日付は送りません。
+
+1. platform.claude.com でアカウントを作り、クレジットを購入（最低 $5）
+2. API Keys で鍵を作成（`sk-ant-` で始まる文字列）
+3. Cloudflare → Workers → futari-push → 設定 → ビルド → 変数とシークレット に `ANTHROPIC_API_KEY` をシークレットとして追加
+4. 再デプロイ後、`/health` が `"ai":true` になれば有効
+
+目安: 1組あたり月5円前後（1回約0.2円）。Console の Limits で月の上限額を設定しておくと安心です。

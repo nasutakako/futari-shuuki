@@ -1,3 +1,4 @@
+import { aiConfigured, setAiConsent } from '../lib/aiClient';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   EmailAuthProvider,
@@ -157,6 +158,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       }
       await disablePush(current.uid).catch(() => undefined);
+      // AI 分析の同意と結果（サーバー側のみに保存）も削除
+      if (aiConfigured) await setAiConsent(false).catch(() => undefined);
       await repo.deleteAllUserData(current.uid);
       try {
         await deleteUser(current);

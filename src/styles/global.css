@@ -1576,3 +1576,14 @@ h3 {
 :root[data-theme='dark'] .hero::after {
   opacity: 0.2;
 }
+
+/* AI からのヒント */
+.ai-card {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 10%, var(--surface)), color-mix(in srgb, #9a88dc 12%, var(--surface)));
+}
+.ai-tips {
+  margin: 0;
+  padding-left: 1.2em;
+  display: grid;
+  gap: 4px;
+}

@@ -221,12 +221,12 @@ describe('HTTP', () => {
 
   it('/health で設定漏れがわかる（値は返さない）', async () => {
     const ok = await handleRequest(new Request('https://x.workers.dev/health'), env);
-    expect(await ok.json()).toEqual({ ok: true, missing: [] });
+    expect(await ok.json()).toEqual({ ok: true, missing: [], ai: false });
     const bad = await handleRequest(new Request('https://x.workers.dev/health'), { ...env, VAPID_PRIVATE_KEY: '', FIRESTORE_EMULATOR_HOST: undefined });
-    expect(await bad.json()).toEqual({ ok: false, missing: ['VAPID_PRIVATE_KEY', 'GOOGLE_SERVICE_ACCOUNT'] });
+    expect(await bad.json()).toEqual({ ok: false, missing: ['VAPID_PRIVATE_KEY', 'GOOGLE_SERVICE_ACCOUNT'], ai: false });
     // 変数が未登録（undefined）でも例外にならない
     const none = await handleRequest(new Request('https://x.workers.dev/health'), { ...env, ALLOWED_ORIGINS: undefined as unknown as string });
-    expect(await none.json()).toEqual({ ok: false, missing: ['ALLOWED_ORIGINS'] });
+    expect(await none.json()).toEqual({ ok: false, missing: ['ALLOWED_ORIGINS'], ai: false });
   });
 
   it('トークンなし・不正トークンは 401', async () => {

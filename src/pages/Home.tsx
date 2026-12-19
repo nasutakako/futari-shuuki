@@ -5,6 +5,7 @@ import { useNotifications } from '../state/notifications';
 import { Banner, Button, Card, PageHeader } from '../components/ui';
 import { OfflineBanner } from '../components/feedback';
 import { LogSummary } from '../components/LogSummary';
+import { AiInsightCard } from '../components/AiInsight';
 import { PHASES, hintsFromLog } from '../lib/phases';
 import { formatDateTimeJa, formatJa } from '../lib/date';
 import type { CycleStatus } from '../lib/cycle';
@@ -209,6 +210,8 @@ export function HomePage() {
             <LogSummary log={todayLog} scopes={scopes} emptyText={subject?.isSelf ? 'まだ記録していません' : '今日の記録はまだありません'} />
           </Card>
         ) : null}
+
+        <AiInsightCard isPartner={isPartner} partnerName={subject?.name ?? ''} />
 
         <Card title={isPartner ? '接し方のヒント' : 'パートナーへのヒント'} icon={<HeartHandshake aria-hidden />}>
           <div className="stack" style={{ gap: 8 }}>

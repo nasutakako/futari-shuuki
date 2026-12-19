@@ -3,7 +3,7 @@
 // 値は標準入力で渡し、ログには名前と結果だけを出す。失敗してもデプロイは止めない。
 import { spawnSync } from 'node:child_process';
 
-const NAMES = ['VAPID_PRIVATE_KEY', 'GOOGLE_SERVICE_ACCOUNT'];
+const NAMES = ['VAPID_PRIVATE_KEY', 'GOOGLE_SERVICE_ACCOUNT', 'ANTHROPIC_API_KEY'];
 
 if (!process.env.CLOUDFLARE_API_TOKEN) {
   // ローカル実行・テスト時は何もしない
