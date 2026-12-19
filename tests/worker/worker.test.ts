@@ -96,6 +96,13 @@ describe('notifyEvent', () => {
     expect(received[0].message.title).toBe('みさきさんの生理が終わりました');
   });
 
+  it('更新通知は何を更新したかがわかる（共有している項目のみ）', async () => {
+    await seedUsers({ partnerPrefs: { privacyMode: false }, scopes: { periods: true, symptoms: true, mood: false, memo: true } });
+    await addDevice(PARTNER, 'p1');
+    await notifyEvent(deps(), OWNER, 'update', ['symptoms', 'mood', 'memo']);
+    expect(received[0].message.title).toBe('みさきさんが体調・メモを更新しました');
+  });
+
   it('共有がない・承認待ちなら送らない', async () => {
     await addDevice(PARTNER, 'p1');
     expect(await notifyEvent(deps(), OWNER, 'start', ['periods'])).toEqual({ sent: 0, skipped: 'no-share' });
@@ -124,7 +131,7 @@ describe('notifyEvent', () => {
     const t = Date.now();
     expect((await notifyEvent(deps(t), OWNER, 'update', ['symptoms'])).sent).toBe(1);
     expect((await notifyEvent(deps(t + 60_000), OWNER, 'update', ['symptoms'])).skipped).toBe('throttled');
-    expect((await notifyEvent(deps(t + 31 * 60_000), OWNER, 'update', ['symptoms'])).sent).toBe(1);
+    expect((await notifyEvent(deps(t + 11 * 60_000), OWNER, 'update', ['symptoms'])).sent).toBe(1);
   });
 
   it('無効になった購読（410）は削除される', async () => {

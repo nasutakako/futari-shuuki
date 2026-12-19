@@ -24,7 +24,7 @@ export interface Deps {
 
 const GENERIC: Omit<PushMessage, 'tag'> = { title: 'ルナリズム', body: '新しいお知らせがあります' };
 /** 同じ種類の通知の最短間隔 */
-const THROTTLE_MS: Record<EventKind, number> = { start: 10 * 60_000, end: 10 * 60_000, update: 30 * 60_000 };
+const THROTTLE_MS: Record<EventKind, number> = { start: 10 * 60_000, end: 10 * 60_000, update: 10 * 60_000 };
 const PREF_KEY: Record<EventKind, keyof typeof DEFAULT_NOTIFY> = { start: 'start', end: 'end', update: 'partnerUpdate' };
 
 function bool(v: unknown, fallback: boolean): boolean {
@@ -65,6 +65,11 @@ export interface NotifyResult {
   skipped?: 'no-share' | 'scope' | 'pref' | 'throttled';
 }
 
+const SCOPE_LABEL: Record<Scope, string> = { periods: '生理日', symptoms: '体調', mood: '気分', memo: 'メモ' };
+function updatedLabel(scopes: Scope[]): string {
+  return scopes.length ? scopes.map((x) => SCOPE_LABEL[x]).join('・') : '記録';
+}
+
 export async function notifyEvent(deps: Deps, ownerUid: string, kind: EventKind, scopes: Scope[]): Promise<NotifyResult> {
   const now = deps.now?.() ?? Date.now();
   const share = await deps.db.get(`shares/${ownerUid}`);
@@ -90,7 +95,7 @@ export async function notifyEvent(deps: Deps, ownerUid: string, kind: EventKind,
   const detailed: Record<EventKind, Omit<PushMessage, 'tag'>> = {
     start: { title: `${name}さんの生理が始まりました`, body: 'アプリで確認できます。' },
     end: { title: `${name}さんの生理が終わりました`, body: 'アプリで確認できます。' },
-    update: { title: `${name}さんの体調記録が更新されました`, body: 'アプリで確認できます。' },
+    update: { title: `${name}さんが${updatedLabel(required.filter((x) => shared[x] === true))}を更新しました`, body: 'アプリで確認できます。' },
   };
   const msg = partner.privacyMode ? GENERIC : detailed[kind];
   return { sent: await sendToUser(deps, partnerUid, { ...msg, tag: partner.privacyMode ? 'futari' : `futari-${kind}` }) };

@@ -20,7 +20,7 @@ const NOTIFY_ITEMS: { key: keyof NotifyPrefs; label: string; desc?: string; part
   { key: 'ovulation', label: '排卵予測日', desc: '予測は目安です（避妊・妊娠の判断には使えません）' },
   { key: 'start', label: '生理開始時', desc: 'パートナーが開始日を記録したとき', partnerOnly: true },
   { key: 'end', label: '生理終了時', desc: 'パートナーが終了日を記録したとき', partnerOnly: true },
-  { key: 'partnerUpdate', label: 'パートナーの体調更新時', partnerOnly: true },
+  { key: 'partnerUpdate', label: 'パートナーの記録の更新時', desc: '体調・気分・メモ（共有されている項目のみ）', partnerOnly: true },
 ];
 
 export function SettingsPage() {
