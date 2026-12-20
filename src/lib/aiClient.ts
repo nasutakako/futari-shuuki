@@ -20,14 +20,29 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const user = getFirebase().auth.currentUser;
   if (!user) throw new Error('ログインが必要です。');
   const token = await user.getIdToken();
-  const res = await fetch(`${pushConfig.apiUrl}${path}`, {
-    ...init,
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    credentials: 'omit',
-    referrerPolicy: 'no-referrer',
-  });
-  if (!res.ok) throw new Error('AI分析サーバーに接続できませんでした。時間をおいて再度お試しください。');
+  let res: Response;
+  try {
+    res = await fetch(`${pushConfig.apiUrl}${path}`, {
+      ...init,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+    });
+  } catch {
+    throw new AiError('通信エラー');
+  }
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string; detail?: string };
+    throw new AiError(`${res.status} ${body.detail ?? body.error ?? ''}`.trim());
+  }
   return (await res.json()) as T;
+}
+
+/** 失敗時。code は原因の切り分け用（例: 500 firestore get 403） */
+export class AiError extends Error {
+  constructor(public code: string) {
+    super(`AI分析サーバーに接続できませんでした（${code}）。時間をおいて再度お試しください。`);
+  }
 }
 
 const cache = new Map<string, InsightResponse>();

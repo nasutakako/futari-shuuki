@@ -54,6 +54,14 @@ function cors(origin: string | null, env: Env): Record<string, string> {
   };
 }
 
+/** 原因の切り分け用（状態コード程度で、記録内容や秘密情報は含まない） */
+function errorDetail(e: unknown): string {
+  const msg = e instanceof Error ? e.message : '';
+  const detail = /^(firestore \w+ \d{3}|token exchange failed: \d{3}|failed to fetch JWKS)$/.test(msg) ? msg : `unknown ${e instanceof Error ? e.name : typeof e}`;
+  console.error('request failed:', detail);
+  return detail;
+}
+
 function json(body: unknown, status: number, headers: Record<string, string>): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers } });
 }
@@ -145,8 +153,8 @@ export async function handleRequest(
         return json({ enabled: body.enabled, memo }, 200, ch);
       }
       return json(await getInsight({ db: deps.db, generate, now: deps.now }, uid), 200, ch);
-    } catch {
-      return json({ error: 'internal' }, 500, ch);
+    } catch (e) {
+      return json({ error: 'internal', detail: errorDetail(e) }, 500, ch);
     }
   }
 

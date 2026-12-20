@@ -5,13 +5,13 @@ import { Banner, Card, ConfirmSheet, Spinner, Switch } from './ui';
 import { useFeedback } from './feedback';
 import { useAuth } from '../state/auth';
 import { useAppData } from '../state/appData';
-import { aiConfigured, fetchInsight, getAiConsent, setAiConsent, type AiConsent, type InsightResponse } from '../lib/aiClient';
+import { aiConfigured, fetchInsight, getAiConsent, setAiConsent, type AiConsent, type InsightResponse, AiError } from '../lib/aiClient';
 
 /** ホーム: AI からのヒント（本番モードかつサーバー設定済みのときだけ表示） */
 export function AiInsightCard({ isPartner, partnerName }: { isPartner: boolean; partnerName: string }) {
   const { user } = useAuth();
   const [res, setRes] = useState<InsightResponse | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   const uid = user && !user.isDemo ? user.uid : null;
 
   useEffect(() => {
@@ -19,7 +19,7 @@ export function AiInsightCard({ isPartner, partnerName }: { isPartner: boolean; 
     let alive = true;
     fetchInsight(uid)
       .then((r) => alive && setRes(r))
-      .catch(() => alive && setFailed(true));
+      .catch((e) => alive && setFailed(e instanceof AiError ? e.code : '不明'));
     return () => {
       alive = false;
     };
@@ -31,7 +31,7 @@ export function AiInsightCard({ isPartner, partnerName }: { isPartner: boolean; 
   const title = isPartner ? `AIからのヒント（${partnerName || 'パートナー'}さんへの接し方）` : 'AIからのヒント';
   let body;
   if (failed || res?.status === 'error') {
-    body = <p className="muted" style={{ margin: 0 }}>いまはヒントを作れませんでした。しばらくしてから開き直してください。</p>;
+    body = <p className="muted" style={{ margin: 0 }}>いまはヒントを作れませんでした。しばらくしてから開き直してください。{failed ? `（${failed}）` : ''}</p>;
   } else if (!res) {
     body = (
       <div className="row" style={{ gap: 8 }}>
@@ -80,7 +80,7 @@ export function AiConsentSection() {
   const { ownShare } = useAppData();
   const [state, setState] = useState<AiConsent | null>(null);
   const [confirmMemo, setConfirmMemo] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [confirmOn, setConfirmOn] = useState(false);
   const [confirmOff, setConfirmOff] = useState(false);
   const uid = user && !user.isDemo ? user.uid : null;
@@ -89,7 +89,7 @@ export function AiConsentSection() {
     if (!uid || !aiConfigured) return;
     getAiConsent()
       .then(setState)
-      .catch(() => setError(true));
+      .catch((e) => setError(e instanceof AiError ? e.code : '不明'));
   }, [uid]);
 
   if (!uid || !aiConfigured) {
@@ -145,7 +145,7 @@ export function AiConsentSection() {
           いまはメモをパートナーに共有していないため、メモはAIに使われません（相手に見せていない内容がヒントに混ざらないようにするためです）。
         </p>
       ) : null}
-      {error ? <Banner kind="warn">AI分析サーバーに接続できませんでした。</Banner> : null}
+      {error ? <Banner kind="warn">AI分析サーバーに接続できませんでした（{error}）。</Banner> : null}
       {state && !state.available ? (
         <p className="small muted" style={{ margin: '8px 0 0' }}>現在、AI分析は準備中のため利用できません。</p>
       ) : null}
