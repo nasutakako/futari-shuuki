@@ -64,7 +64,9 @@ export class FirestoreClient {
 
   private async req(url: string, init: RequestInit = {}): Promise<Response> {
     const token = await this.getToken();
-    return this.fetchImpl(url, { ...init, headers: { ...(init.headers ?? {}), Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } });
+    // Workers では fetch をオブジェクトのメソッドとして呼ぶと Illegal invocation になるため、取り出してから呼ぶ
+    const f = this.fetchImpl;
+    return f(url, { ...init, headers: { ...(init.headers ?? {}), Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } });
   }
 
   private toDoc(raw: RawDoc): Doc {

@@ -31,7 +31,10 @@ export interface Env {
   FIRESTORE_EMULATOR_HOST?: string;
 }
 
-export function makeDeps(env: Env, fetchImpl: typeof fetch = fetch): Deps {
+// Workers の fetch は this が違うと TypeError（Illegal invocation）になるため、関数で包んで渡す
+const globalFetch: typeof fetch = (input, init) => fetch(input, init);
+
+export function makeDeps(env: Env, fetchImpl: typeof fetch = globalFetch): Deps {
   const getToken = env.FIRESTORE_EMULATOR_HOST
     ? async () => 'owner'
     : async () => getAccessToken(JSON.parse(env.GOOGLE_SERVICE_ACCOUNT) as ServiceAccount, fetchImpl);

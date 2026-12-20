@@ -174,3 +174,15 @@ describe('HTTP /ai', () => {
     expect((await handleRequest(req('GET', '/ai/other', OWNER), env, opts)).status).toBe(404);
   });
 });
+
+describe('Workers の fetch の呼び出し方', () => {
+  it('fetch をメソッドとして呼ばない（Workers では Illegal invocation になる）', async () => {
+    const strictFetch = function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
+      if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation');
+      return fetch(input, init);
+    } as typeof fetch;
+    const strictDb = new FirestoreClient(PROJECT, async () => 'owner', strictFetch, HOST);
+    await strictDb.set('aiConsent/x', { enabled: true });
+    expect((await strictDb.get('aiConsent/x'))?.data.enabled).toBe(true);
+  });
+});
