@@ -1,12 +1,13 @@
 import { Link, useNavigate } from 'react-router-dom';
-import { Bell, CalendarClock, HeartHandshake, Info, Leaf, Lightbulb, Sparkles, UserPlus } from 'lucide-react';
+import { Bell, BookOpen, CalendarClock, HeartHandshake, Info, Leaf, Lightbulb, Sparkles, UserPlus } from 'lucide-react';
 import { useAppData } from '../state/appData';
 import { useNotifications } from '../state/notifications';
 import { Banner, Button, Card, PageHeader } from '../components/ui';
 import { OfflineBanner } from '../components/feedback';
 import { LogSummary } from '../components/LogSummary';
 import { AiInsightCard } from '../components/AiInsight';
-import { PHASES, hintsFromLog } from '../lib/phases';
+import { PHASES, hintsFromLog, learnOfDay } from '../lib/phases';
+import type { Phase } from '../lib/cycle';
 import { formatDateTimeJa, formatJa } from '../lib/date';
 import type { CycleStatus } from '../lib/cycle';
 import { appMode } from '../config/firebase';
@@ -75,6 +76,33 @@ function HeroCard({ status, name, isSelf }: { status: CycleStatus; name: string;
         <span className={reliability.cls}>{reliability.text}</span>
       </div>
     </Card>
+  );
+}
+
+/** 今日の豆知識（読みながら少し学べる） */
+function LearnBox({ phaseKey, cycleDay }: { phaseKey: Phase; cycleDay: number | null }) {
+  const today = learnOfDay(phaseKey, cycleDay);
+  const others = PHASES[phaseKey].learn.filter((l) => l.term !== today.term);
+  return (
+    <div className="learn-box">
+      <div className="learn-label">
+        <BookOpen size={14} aria-hidden /> 今日の豆知識
+      </div>
+      <div className="learn-term">{today.term}</div>
+      <p className="learn-desc">{today.desc}</p>
+      {others.length ? (
+        <details className="learn-more">
+          <summary>この時期の用語をもっと見る（{others.length}）</summary>
+          {others.map((l) => (
+            <div key={l.term} style={{ marginTop: 10 }}>
+              <div className="learn-term">{l.term}</div>
+              <p className="learn-desc">{l.desc}</p>
+            </div>
+          ))}
+        </details>
+      ) : null}
+      <p className="small faint" style={{ margin: '8px 0 0' }}>一般的な情報です。気になる症状があるときは医療機関に相談してください。</p>
+    </div>
   );
 }
 
@@ -244,6 +272,7 @@ export function HomePage() {
             <p className="small muted" style={{ margin: '6px 0 0' }}>
               感じ方には個人差があります。{canSeeLog ? '実際の体調は記録を優先してください。' : ''}
             </p>
+            <LearnBox phaseKey={status.phase} cycleDay={status.cycleDay} />
           </Card>
         ) : null}
 
